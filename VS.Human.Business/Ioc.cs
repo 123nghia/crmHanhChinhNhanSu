@@ -57,6 +57,7 @@ namespace VS.Human.Business
             services.AddSingleton<IBrandingBusiness, BrandingBusiness>();
             services.AddSingleton<IContractBusiness, ContractBusiness>();
             services.AddSingleton<IReportAnalyticsBusiness, ReportAnalyticsBusiness>();
+            services.AddSingleton<IEmployeeEvaluationBusiness, EmployeeEvaluationBusiness>();
 
 
         }

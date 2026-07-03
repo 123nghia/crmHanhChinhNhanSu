@@ -75,7 +75,17 @@ namespace crmHuman.Services
                         continue;
                     }
 
-                    if (string.IsNullOrWhiteSpace(options.DeviceIp))
+                    if (!HasConfiguredRealtimeSource(options))
+                    {
+                        LogRuntimeStateOnce(
+                            "missing-attendance-source",
+                            LogLevel.Warning,
+                            "Attendance realtime sync skipped because no AttendanceMachine realtime source is enabled.");
+                        await DelayWithDailyEvaluationAsync(pollInterval, options, stoppingToken);
+                        continue;
+                    }
+
+                    if (options.UseDirectDeviceRealtime && string.IsNullOrWhiteSpace(options.DeviceIp))
                     {
                         LogRuntimeStateOnce(
                             "missing-device-ip",
@@ -130,11 +140,10 @@ namespace crmHuman.Services
                 await RunDirtyDateRecalculationsAsync(result.ChangedWorkDates, options, stoppingToken);
 
                 LogRuntimeStateOnce(
-                    "running-direct-device",
+                    "running-" + GetConfiguredSourceName(options),
                     LogLevel.Information,
-                    "Attendance realtime sync is running directly from device TCP/IP. Device {DeviceIp}:{DevicePort}, schedule {SyncTimes}, lookback {LookbackDays} day(s).",
-                    options.DeviceIp ?? "n/a",
-                    options.DevicePort,
+                    "Attendance realtime sync is running from {SourceName}. Schedule {SyncTimes}, lookback {LookbackDays} day(s).",
+                    GetConfiguredSourceName(options),
                     options.RealtimeSyncTimes,
                     lookbackDays);
 
@@ -285,7 +294,7 @@ namespace crmHuman.Services
         {
             stoppingToken.ThrowIfCancellationRequested();
 
-            return await _attendanceBusiness.SyncFromDeviceAsync(
+            return await _attendanceBusiness.SyncConfiguredAsync(
                 fromDate,
                 toDate,
                 options.RealtimeSyncUserId,
@@ -797,9 +806,6 @@ namespace crmHuman.Services
         {
             var options = new AttendanceMachineOptions();
             _configuration.GetSection("AttendanceMachine").Bind(options);
-            options.UseAccessRealtime = false;
-            options.UseDirectSqlRealtime = false;
-            options.UseDirectDeviceRealtime = true;
             try
             {
                 var resolvedSource = AttendanceMachinePathResolver.Resolve(options.DbUrl, options.DbPath);
@@ -854,7 +860,44 @@ namespace crmHuman.Services
             options.DirectSqlConnectionString = string.IsNullOrWhiteSpace(options.DirectSqlConnectionString)
                 ? null
                 : options.DirectSqlConnectionString.Trim();
+
+            if (!options.UseAccessRealtime &&
+                !options.UseDirectSqlRealtime &&
+                !options.UseDirectDeviceRealtime &&
+                !string.IsNullOrWhiteSpace(options.DeviceIp))
+            {
+                options.UseDirectDeviceRealtime = true;
+            }
+
             return options;
+        }
+
+        private static bool HasConfiguredRealtimeSource(AttendanceMachineOptions options)
+        {
+            return options.UseDirectDeviceRealtime ||
+                   options.UseDirectSqlRealtime ||
+                   options.UseAccessRealtime;
+        }
+
+        private static string GetConfiguredSourceName(AttendanceMachineOptions options)
+        {
+            if (options.UseDirectDeviceRealtime)
+            {
+                var deviceIp = string.IsNullOrWhiteSpace(options.DeviceIp) ? "unknown" : options.DeviceIp.Trim();
+                return $"direct-device:{deviceIp}:{options.DevicePort}";
+            }
+
+            if (options.UseDirectSqlRealtime)
+            {
+                return "direct-sql";
+            }
+
+            if (options.UseAccessRealtime)
+            {
+                return "access";
+            }
+
+            return "none";
         }
 
         private static DateTime? GetLatestDueScheduledSyncSlot(AttendanceMachineOptions options, DateTime now)
@@ -1464,7 +1507,12 @@ SELECT @LockResult;";
 
         private static string BuildSourceKey(AttendanceMachineOptions options)
         {
-            return $"device:{options.DeviceIp ?? "unknown"}:{options.DevicePort}";
+            if (options.UseDirectDeviceRealtime)
+            {
+                return $"device:{options.DeviceIp ?? "unknown"}:{options.DevicePort}";
+            }
+
+            return GetConfiguredSourceName(options);
         }
 
         private async Task<bool> TryEnterJobLockAsync(

@@ -459,6 +459,35 @@ namespace VS.Human.Business
             return result;
         }
 
+        public async Task<AttendanceImportResult> SyncConfiguredAsync(DateTime fromDate, DateTime toDate, int userId, bool evaluateAttendance = true)
+        {
+            var options = GetMachineOptions();
+
+            if (options.UseDirectDeviceRealtime)
+            {
+                return await SyncFromDeviceAsync(fromDate, toDate, userId, evaluateAttendance);
+            }
+
+            if (options.UseDirectSqlRealtime)
+            {
+                return await SyncFromDirectSqlAsync(fromDate, toDate, userId, evaluateAttendance);
+            }
+
+            if (options.UseAccessRealtime)
+            {
+                if (!OperatingSystem.IsWindows())
+                {
+                    var notSupported = new AttendanceImportResult();
+                    return ErrorResult(notSupported, "Chuc nang dong bo Access chi ho tro tren Windows.");
+                }
+
+                return await SyncFromAccessAsync(fromDate, toDate, userId, evaluateAttendance);
+            }
+
+            var result = new AttendanceImportResult();
+            return ErrorResult(result, "Chua cau hinh nguon cham cong. Bat mot trong cac cau hinh AttendanceMachine:UseDirectDeviceRealtime, UseDirectSqlRealtime hoac UseAccessRealtime.");
+        }
+
         [SupportedOSPlatform("windows")]
         public async Task<AttendanceImportResult> SyncFromAccessAsync(DateTime fromDate, DateTime toDate, int userId, bool evaluateAttendance = true)
         {
@@ -1465,9 +1494,6 @@ ORDER BY RecordTime;", connection))
         {
             var options = new AttendanceMachineOptions();
             _configuration.GetSection("AttendanceMachine").Bind(options);
-            options.UseAccessRealtime = false;
-            options.UseDirectSqlRealtime = false;
-            options.UseDirectDeviceRealtime = true;
             try
             {
                 var resolvedSource = AttendanceMachinePathResolver.Resolve(options.DbUrl, options.DbPath);
@@ -1518,6 +1544,15 @@ ORDER BY RecordTime;", connection))
             options.DirectSqlConnectionString = string.IsNullOrWhiteSpace(options.DirectSqlConnectionString)
                 ? null
                 : options.DirectSqlConnectionString.Trim();
+
+            if (!options.UseAccessRealtime &&
+                !options.UseDirectSqlRealtime &&
+                !options.UseDirectDeviceRealtime &&
+                !string.IsNullOrWhiteSpace(options.DeviceIp))
+            {
+                options.UseDirectDeviceRealtime = true;
+            }
+
             return options;
         }
 

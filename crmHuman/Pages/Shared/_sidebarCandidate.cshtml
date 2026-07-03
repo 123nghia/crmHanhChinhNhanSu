@@ -1,6 +1,7 @@
 @model crmHuman.Pages.BaseModel2
-<aside id="sidebar" class="sidebar">
-    <ul class="sidebar-nav" id="sidebar-nav">
+
+<nav id="sidebar" class="sidebar app-top-menu candidate-top-menu" aria-label="Menu ứng viên">
+    <ul class="sidebar-nav app-top-menu-list candidate-top-menu-list" id="sidebar-nav">
         <li class="nav-item">
             <a class="nav-link" href="/Candidate/Dashboard">
                 <i class="bi bi-grid"></i>
@@ -8,22 +9,16 @@
             </a>
         </li>
         <li class="nav-item">
-            <a class="nav-link collapsed" href="/Candidate/Profile">
+            <a class="nav-link" href="/Candidate/Profile">
                 <i class="bi bi-person"></i>
                 <span>Hồ sơ</span>
             </a>
         </li>
         <li class="nav-item">
-            <a class="nav-link collapsed" href="/Candidate/Documents">
+            <a class="nav-link" href="/Candidate/Documents">
                 <i class="bi bi-file-earmark-medical"></i>
                 <span>Bổ sung hồ sơ</span>
             </a>
         </li>
-        <li class="nav-item">
-            <a class="nav-link collapsed" onclick="logout()" href="javascript:void(0)">
-                <i class="bi bi-box-arrow-right"></i>
-                <span>Đăng xuất</span>
-            </a>
-        </li>
     </ul>
-</aside>
+</nav>

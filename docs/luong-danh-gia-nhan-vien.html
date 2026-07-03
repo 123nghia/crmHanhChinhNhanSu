@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>Luồng hoạt động tính năng Quản lý đánh giá nhân viên</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 18mm 16mm;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      color: #172033;
+      font-family: Arial, "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1.55;
+      background: #ffffff;
+    }
+
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+
+    h1 {
+      color: #0f3557;
+      font-size: 24px;
+      line-height: 1.25;
+      margin-bottom: 8px;
+    }
+
+    h2 {
+      color: #0f3557;
+      font-size: 17px;
+      margin: 24px 0 10px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #d9e2ec;
+    }
+
+    h3 {
+      color: #163b5c;
+      font-size: 14px;
+      margin-bottom: 4px;
+    }
+
+    .doc-meta {
+      color: #5b6678;
+      font-size: 12px;
+      margin-bottom: 20px;
+    }
+
+    .summary {
+      padding: 14px 16px;
+      border: 1px solid #d6e4f0;
+      border-left: 5px solid #0f4c81;
+      background: #f6f9fc;
+      border-radius: 6px;
+      margin-bottom: 20px;
+    }
+
+    .flow {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .step {
+      border: 1px solid #d9e2ec;
+      border-radius: 6px;
+      padding: 10px 12px;
+      break-inside: avoid;
+    }
+
+    .step-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .badge {
+      display: inline-block;
+      min-width: 24px;
+      padding: 2px 7px;
+      color: #ffffff;
+      background: #0f4c81;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      text-align: center;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 8px;
+      break-inside: avoid;
+    }
+
+    th,
+    td {
+      border: 1px solid #d9e2ec;
+      padding: 8px 9px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      color: #0f3557;
+      background: #eef4fa;
+      font-weight: 700;
+    }
+
+    ul {
+      margin: 6px 0 0 18px;
+      padding: 0;
+    }
+
+    li {
+      margin: 3px 0;
+    }
+
+    .note {
+      color: #5b6678;
+      font-size: 12px;
+      margin-top: 8px;
+    }
+
+    .footer {
+      margin-top: 28px;
+      padding-top: 10px;
+      border-top: 1px solid #d9e2ec;
+      color: #6a7485;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Luồng hoạt động tính năng Quản lý đánh giá nhân viên</h1>
+  <p class="doc-meta">Hệ thống crmHuman - Tài liệu nghiệp vụ | Cập nhật ngày 30/06/2026</p>
+
+  <div class="summary">
+    Tính năng quản lý đánh giá nhân viên dùng để theo dõi và xử lý đánh giá thử việc.
+    Hệ thống có thể tự động tạo phiếu trước ngày hết hạn thử việc 5 ngày, hoặc HCNS/Admin tạo phiếu thủ công.
+    Phiếu lần lượt đi qua nhân viên, quản lý trực tiếp, Phòng HCNS và Ban Giám đốc để ra kết quả cuối cùng.
+  </div>
+
+  <h2>1. Đối tượng sử dụng</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Vai trò</th>
+        <th>Chức năng chính</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Admin</td>
+        <td>Xem toàn bộ phiếu, tạo phiếu, quản lý tiêu chí, xử lý thay các bước nghiệp vụ khi cần.</td>
+      </tr>
+      <tr>
+        <td>HCNS</td>
+        <td>Tạo phiếu, quét phiếu đến hạn, quản lý tiêu chí đánh giá, rà soát hồ sơ và gửi lên BGĐ.</td>
+      </tr>
+      <tr>
+        <td>Nhân viên</td>
+        <td>Xem phiếu của mình và hoàn thành phiếu tự đánh giá.</td>
+      </tr>
+      <tr>
+        <td>Quản lý trực tiếp</td>
+        <td>Xem phiếu của nhân viên thuộc phạm vi quản lý và nhập đánh giá trực tiếp.</td>
+      </tr>
+      <tr>
+        <td>Ban Giám đốc</td>
+        <td>Xem phiếu ở bước chờ quyết định và đưa ra kết quả cuối cùng.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>2. Cách tạo phiếu đánh giá</h2>
+  <div class="flow">
+    <div class="step">
+      <div class="step-title"><span class="badge">A</span><h3>Tạo tự động</h3></div>
+      <p>Job hệ thống chạy hằng ngày lúc 08:15, quét các nhân viên có ngày hết hạn thử việc trong 5 ngày tới. Nếu chưa có phiếu cho cùng nhân viên và cùng ngày hết hạn thử việc, hệ thống tạo phiếu mới và gửi thông báo cho nhân viên.</p>
+    </div>
+    <div class="step">
+      <div class="step-title"><span class="badge">B</span><h3>Tạo thủ công</h3></div>
+      <p>HCNS/Admin bấm nút tạo phiếu, chọn nhân viên đang làm việc hoặc thử việc, nhập ngày bắt đầu/ngày hết hạn thử việc và chọn quản lý nếu cần. Hệ thống không tạo trùng nếu nhân viên đã có phiếu cùng ngày hết hạn thử việc.</p>
+    </div>
+  </div>
+
+  <h2>3. Luồng xử lý phiếu</h2>
+  <div class="flow">
+    <div class="step">
+      <div class="step-title"><span class="badge">0</span><h3>Chờ nhân viên tự đánh giá</h3></div>
+      <p>Nhân viên nhận thông báo, mở phiếu và hoàn thành phần tự đánh giá. Sau khi gửi, phiếu chuyển sang bước quản lý trực tiếp.</p>
+      <ul>
+        <li>Người xử lý: Nhân viên được đánh giá.</li>
+        <li>Dữ liệu chính: điểm tự đánh giá, nội dung tự nhận xét, khó khăn, đề xuất, câu trả lời theo tiêu chí.</li>
+      </ul>
+    </div>
+
+    <div class="step">
+      <div class="step-title"><span class="badge">1</span><h3>Chờ quản lý đánh giá</h3></div>
+      <p>Quản lý trực tiếp xem kết quả tự đánh giá của nhân viên và nhập đánh giá dựa trên kết quả làm việc thực tế.</p>
+      <ul>
+        <li>Người xử lý: Quản lý trực tiếp hoặc Admin.</li>
+        <li>Dữ liệu chính: điểm quản lý, kết quả công việc, điểm mạnh, điểm cần cải thiện, đề xuất của quản lý.</li>
+      </ul>
+    </div>
+
+    <div class="step">
+      <div class="step-title"><span class="badge">2</span><h3>Chờ HCNS rà soát</h3></div>
+      <p>Phòng HCNS kiểm tra thông tin, rà soát hồ sơ và nhập khuyến nghị trước khi chuyển phiếu lên Ban Giám đốc.</p>
+      <ul>
+        <li>Người xử lý: HCNS hoặc Admin.</li>
+        <li>Dữ liệu chính: nhận xét HCNS, khuyến nghị HCNS, câu trả lời theo tiêu chí HCNS.</li>
+      </ul>
+    </div>
+
+    <div class="step">
+      <div class="step-title"><span class="badge">3</span><h3>Chờ BGĐ quyết định</h3></div>
+      <p>Ban Giám đốc xem toàn bộ thông tin đánh giá và đưa ra quyết định cuối cùng.</p>
+      <ul>
+        <li>Người xử lý: BGĐ hoặc Admin.</li>
+        <li>Kết quả có thể là đạt thử việc, gia hạn thử việc hoặc không đạt thử việc.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>4. Trạng thái phiếu</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Mã trạng thái</th>
+        <th>Tên trạng thái</th>
+        <th>Ý nghĩa</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>0</td>
+        <td>Chờ nhân viên tự đánh giá</td>
+        <td>Phiếu mới tạo, đang chờ nhân viên hoàn thành khảo sát/tự đánh giá.</td>
+      </tr>
+      <tr>
+        <td>1</td>
+        <td>Chờ quản lý đánh giá</td>
+        <td>Nhân viên đã gửi phiếu, đang chờ quản lý trực tiếp đánh giá.</td>
+      </tr>
+      <tr>
+        <td>2</td>
+        <td>Chờ HCNS rà soát</td>
+        <td>Quản lý đã đánh giá, đang chờ Phòng HCNS kiểm tra và nhận xét.</td>
+      </tr>
+      <tr>
+        <td>3</td>
+        <td>Chờ BGĐ quyết định</td>
+        <td>HCNS đã hoàn tất rà soát, đang chờ Ban Giám đốc quyết định.</td>
+      </tr>
+      <tr>
+        <td>4</td>
+        <td>Đã phê duyệt</td>
+        <td>Phiếu đã có kết quả đạt hoặc gia hạn theo quyết định cuối.</td>
+      </tr>
+      <tr>
+        <td>5</td>
+        <td>Không phê duyệt</td>
+        <td>Phiếu đã có kết quả không đạt/dừng thử việc.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>5. Thông báo và lịch sử xử lý</h2>
+  <ul>
+    <li>Khi tạo phiếu, hệ thống gửi thông báo cho nhân viên cần tự đánh giá.</li>
+    <li>Khi nhân viên gửi phiếu, hệ thống thông báo cho quản lý trực tiếp. Nếu chưa có quản lý, hệ thống báo HCNS xử lý.</li>
+    <li>Khi quản lý gửi đánh giá, hệ thống thông báo cho HCNS.</li>
+    <li>Khi HCNS hoàn tất rà soát, hệ thống thông báo cho BGĐ.</li>
+    <li>Khi BGĐ có quyết định, hệ thống thông báo kết quả cho nhân viên, quản lý và HCNS.</li>
+    <li>Mỗi thao tác chính đều được ghi vào lịch sử phiếu để truy vết người xử lý, thời gian và trạng thái sau thao tác.</li>
+  </ul>
+
+  <h2>6. Quản lý tiêu chí và file đính kèm</h2>
+  <ul>
+    <li>HCNS/Admin có thể tạo, chỉnh sửa, bật/tắt hoặc xóa tiêu chí đánh giá.</li>
+    <li>Tiêu chí có thể áp dụng cho từng bước: nhân viên, quản lý, HCNS.</li>
+    <li>Hệ thống hỗ trợ tiêu chí bắt buộc, thứ tự hiển thị và kiểu câu hỏi.</li>
+    <li>Người có quyền xem phiếu có thể xem file đính kèm. Người tải lên hoặc HCNS/Admin có thể xóa file.</li>
+    <li>File hỗ trợ: PDF, Word, Excel và ảnh; dung lượng tối đa 10MB/file.</li>
+  </ul>
+
+  <h2>7. Ghi chú nghiệp vụ</h2>
+  <ul>
+    <li>Danh sách nhân viên tạo phiếu chỉ lấy nhân viên có trạng thái đang làm việc hoặc thử việc.</li>
+    <li>Ngày hết hạn thử việc mặc định bằng ngày bắt đầu thử việc cộng 2 tháng.</li>
+    <li>Phiếu không được tạo trùng theo cặp nhân viên và ngày hết hạn thử việc.</li>
+    <li>BGĐ chỉ thấy phiếu từ bước chờ BGĐ trở đi, trừ Admin/HCNS có quyền xem rộng hơn theo cấu hình.</li>
+  </ul>
+
+  <p class="footer">Tài liệu được xuất từ mô tả luồng tính năng Quản lý đánh giá nhân viên của hệ thống crmHuman.</p>
+</body>
+</html>

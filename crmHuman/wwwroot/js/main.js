@@ -473,8 +473,14 @@
             activeLink.classList.add('active');
 
             const parentList = activeLink.closest('ul');
-            if (parentList) {
+            if (parentList && !parentList.classList.contains('dropdown-menu')) {
                 parentList.classList.add('show');
+            }
+
+            const dropdown = activeLink.closest('.dropdown');
+            const dropdownToggle = dropdown?.querySelector('.dropdown-toggle');
+            if (dropdownToggle) {
+                dropdownToggle.classList.add('active');
             }
         }
     };

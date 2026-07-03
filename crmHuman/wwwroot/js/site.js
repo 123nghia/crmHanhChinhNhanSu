@@ -156,6 +156,16 @@
 
         link.classList.add("active");
 
+        var dropdownMenu = link.closest(".dropdown-menu");
+        if (dropdownMenu) {
+            var dropdown = dropdownMenu.closest(".dropdown");
+            var dropdownToggle = dropdown ? dropdown.querySelector(".dropdown-toggle") : null;
+            if (dropdownToggle) {
+                dropdownToggle.classList.add("active");
+                dropdownToggle.setAttribute("aria-expanded", "false");
+            }
+        }
+
         var navContent = link.closest(".nav-content");
         if (!navContent || !navContent.id) {
             return;

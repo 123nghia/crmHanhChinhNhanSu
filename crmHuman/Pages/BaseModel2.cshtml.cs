@@ -359,6 +359,11 @@ namespace crmHuman.Pages
                 return HasViewPermission("Contract");
             }
 
+            if (link.StartsWith("/EmployeeEvaluation", StringComparison.OrdinalIgnoreCase))
+            {
+                return HasViewPermission("EmployeeEvaluation");
+            }
+
             if (link.StartsWith("/InternalNews", StringComparison.OrdinalIgnoreCase))
             {
                 return HasViewPermission("InternalNews");

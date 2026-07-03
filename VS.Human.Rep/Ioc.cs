@@ -54,6 +54,7 @@ namespace VS.Human.Rep
             services.AddSingleton<ISystemBrandingRep, SystemBrandingRep>();
             services.AddSingleton<IContractRep, ContractRep>();
             services.AddSingleton<IReportAnalyticsRep, ReportAnalyticsRep>();
+            services.AddSingleton<IEmployeeEvaluationRep, EmployeeEvaluationRep>();
 
         }
     }

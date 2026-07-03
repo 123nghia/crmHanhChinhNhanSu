@@ -43,6 +43,39 @@
   * License: https://bootstrapmade.com/license/
   ======================================================== -->
     <link href="/css/custom.css" rel="stylesheet">
+    <style>
+        .login-password-field {
+            position: relative;
+        }
+
+        .login-password-field .form-control {
+            padding-right: 48px;
+        }
+
+        .password-toggle-btn {
+            position: absolute;
+            top: 50%;
+            right: 10px;
+            width: 34px;
+            height: 34px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+            border: 0;
+            border-radius: 8px;
+            color: #2563eb;
+            background: #eff6ff;
+            transform: translateY(-50%);
+        }
+
+        .password-toggle-btn:hover,
+        .password-toggle-btn:focus {
+            color: #ffffff;
+            background: #2563eb;
+            outline: none;
+        }
+    </style>
 </head>
 
 <body>
@@ -71,7 +104,7 @@
                   
                   </div>
 
-                                    <form class="row g-3 needs-validation" method="post" asp-page-handler="Login" id="formLogin" novalidate>
+                                    <form class="row g-3 needs-validation" method="post" asp-page-handler="Login" id="formLogin" autocomplete="on" novalidate>
                                         @Html.AntiForgeryToken()
                                         <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
 
@@ -81,7 +114,7 @@
                                                 <label for="txtUserName" class="form-label">Tên đăng nhập</label>
 
 
-                                                <input type="text" name="UserName" class="form-control" id="txtUserName" required>
+                                                <input type="text" name="UserName" class="form-control" id="txtUserName" autocomplete="username" required>
                                                 <div class="invalid-feedback-cs">
                                                     @Html.ValidationMessage("UserName")
                                                 </div>
@@ -93,7 +126,7 @@
                                             <label for="txtUserName" class="form-label">Tên đăng nhập</label>
 
 
-                                                <input type="text" name="UserName" class="form-control" id="txtUserName" required>
+                                                <input type="text" name="UserName" class="form-control" id="txtUserName" autocomplete="username" required>
                                             <div class="invalid-feedback-cs">
                                                 Nhập họ tên
                                             </div>
@@ -104,14 +137,19 @@
 
                     <div class="col-12 form-group">
                        <label for="txtPassword" class="form-label">Mật khẩu</label>
-                                            <input type="password" name="Password" class="form-control" id="txtPassword" required>
+                                            <div class="login-password-field">
+                                                <input type="password" name="Password" class="form-control" id="txtPassword" autocomplete="current-password" required>
+                                                <button type="button" class="password-toggle-btn" id="togglePassword" aria-label="Hiện mật khẩu" aria-pressed="false">
+                                                    <i class="bi bi-eye" id="togglePasswordIcon" aria-hidden="true"></i>
+                                                </button>
+                                            </div>
                        <div class="invalid-feedback-cs">Nhập mật khẩu!</div>
                     </div>
 
                     <div class="col-12">
                       <div class="form-check">
-                        <input class="form-check-input" type="checkbox" name="remember" value="true" id="rememberMe">
-                        <label class="form-check-label" for="rememberMe">Lưu lại</label>
+                        <input class="form-check-input" type="checkbox" name="RememberMe" value="true" id="rememberMe" autocomplete="off">
+                        <label class="form-check-label" for="rememberMe">Lưu đăng nhập</label>
                       </div>
                     </div>
                     <div class="col-12">
@@ -160,6 +198,26 @@
     <script src="/js/common.js"></script>
     <script src="/js/main.js"></script>
     <script src="/js/employer.js"></script>
+    <script>
+        (function () {
+            var passwordInput = document.getElementById("txtPassword");
+            var toggleButton = document.getElementById("togglePassword");
+            var toggleIcon = document.getElementById("togglePasswordIcon");
+
+            if (!passwordInput || !toggleButton || !toggleIcon) {
+                return;
+            }
+
+            toggleButton.addEventListener("click", function () {
+                var shouldShow = passwordInput.type === "password";
+                passwordInput.type = shouldShow ? "text" : "password";
+                toggleIcon.className = shouldShow ? "bi bi-eye-slash" : "bi bi-eye";
+                toggleButton.setAttribute("aria-label", shouldShow ? "Ẩn mật khẩu" : "Hiện mật khẩu");
+                toggleButton.setAttribute("aria-pressed", shouldShow ? "true" : "false");
+                passwordInput.focus({ preventScroll: true });
+            });
+        })();
+    </script>
 </body>
 
 </html>

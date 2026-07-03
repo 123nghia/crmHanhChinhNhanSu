@@ -54,7 +54,7 @@ namespace crmHuman.Pages
             }
         }
 
-        private async Task<IActionResult> Login(string userName, string pass, string? returnUrl)
+        private async Task<IActionResult> Login(string userName, string pass, string? returnUrl, bool rememberMe)
         {
             await LoadBrandingAsync();
             var userProfile = await _empBusiness.Login(userName, pass);
@@ -101,11 +101,16 @@ namespace crmHuman.Pages
                 ClaimsPrincipal principal = new ClaimsPrincipal(userIdentity);
                 var authProperties = new AuthenticationProperties
                 {
-                    IsPersistent = false
+                    IsPersistent = rememberMe,
+                    AllowRefresh = true
                 };
+                if (rememberMe)
+                {
+                    authProperties.ExpiresUtc = DateTimeOffset.UtcNow.AddDays(30);
+                }
                 UserActive.DataActiveOnline.MarkLogin(account.id.ToString(), account.UserName, account.FullName);
                 await _logHistoryBusiness.LogLogin(account.id, account.UserName, account.FullName, account.RoleCode, "Employee");
-                await HttpContext.SignInAsync(principal);
+                await HttpContext.SignInAsync(principal, authProperties);
                 return Redirect(ResolveLocalReturnUrl(returnUrl, "/"));
             }
 
@@ -142,9 +147,18 @@ namespace crmHuman.Pages
 
             var candidateIdentity = new ClaimsIdentity(candidateClaims, CookieAuthenticationDefaults.AuthenticationScheme);
             ClaimsPrincipal candidatePrincipal = new ClaimsPrincipal(candidateIdentity);
+            var candidateAuthProperties = new AuthenticationProperties
+            {
+                IsPersistent = rememberMe,
+                AllowRefresh = true
+            };
+            if (rememberMe)
+            {
+                candidateAuthProperties.ExpiresUtc = DateTimeOffset.UtcNow.AddDays(30);
+            }
             UserActive.DataActiveOnline.MarkLogin(candidateAccount.id.ToString(), candidateAccount.UserName ?? string.Empty, candidateAccount.FullName ?? string.Empty);
             await _logHistoryBusiness.LogLogin(candidateAccount.id, candidateAccount.UserName, candidateAccount.FullName, candidateAccount.RoleCode, "Candidate");
-            await HttpContext.SignInAsync(candidatePrincipal);
+            await HttpContext.SignInAsync(candidatePrincipal, candidateAuthProperties);
             return Redirect(ResolveLocalReturnUrl(returnUrl, "/Candidate/Dashboard"));
 
         }
@@ -185,7 +199,7 @@ namespace crmHuman.Pages
                 success = true,
 
             };
-            return await Login(request.UserName, request.Password, ReturnUrl);
+            return await Login(request.UserName, request.Password, ReturnUrl, request.RememberMe);
 
 
         }

@@ -1,0 +1,609 @@
+@page
+@model crmHuman.Pages.EmployeeEvaluation.IndexModel
+@using global::System.Linq
+@using VS.Human.Item
+@{
+    ViewData["Title"] = Model.TitlePage;
+    var items = Model.EvaluationList?.Data?.OfType<EmployeeEvaluationIndexModel>().ToList() ?? new List<EmployeeEvaluationIndexModel>();
+    var totalItems = items.Count;
+    var waitingEmployee = items.Count(x => x.Status == 0);
+    var waitingManager = items.Count(x => x.Status == 1);
+    var waitingHr = items.Count(x => x.Status == 2);
+    var waitingBgd = items.Count(x => x.Status == 3);
+    var completed = items.Count(x => x.Status == 4 || x.Status == 5);
+}
+
+<div class="pagetitle">
+    <h1>@Model.TitlePage</h1>
+    <nav>
+        <ol class="breadcrumb">
+            <li class="breadcrumb-item"><a href="/">Trang chủ</a></li>
+            <li class="breadcrumb-item active">Đánh giá nhân viên</li>
+        </ol>
+    </nav>
+</div>
+
+<section class="section admin-page-shell employee-evaluation-page" data-deep-link-id="@Model.DeepLinkEvaluationId">
+    <div class="admin-hero-panel">
+        <div class="admin-hero-copy">
+            <span class="admin-hero-kicker">Thử việc</span>
+            <h2 class="admin-hero-title">Theo dõi đánh giá nhân viên từ khảo sát đến quyết định cuối.</h2>
+            <p class="admin-hero-subtitle">Hệ thống tự tạo phiếu trước hạn kết thúc thử việc 5 ngày, chuyển lần lượt qua nhân viên, quản lý trực tiếp, HCNS và BGĐ.</p>
+            <div class="admin-hero-actions">
+                @if (Model.IsHcnsOrAdmin(Model.UserData?.RoleCode))
+                {
+                    <button type="button" class="btn btn-primary" onclick="openCreateEvaluationModal()">
+                        <i class="bi bi-plus-circle"></i>
+                        Tạo phiếu
+                    </button>
+                    <button type="button" class="btn btn-outline-primary" onclick="ensureDueEvaluations()">
+                        <i class="bi bi-arrow-clockwise"></i>
+                        Quét phiếu đến hạn
+                    </button>
+                    <button type="button" class="btn btn-primary" onclick="openCriteriaManager()">
+                        <i class="bi bi-ui-checks"></i>
+                        Quản lý tiêu chí
+                    </button>
+                }
+            </div>
+        </div>
+        <div class="admin-hero-side">
+            <div class="admin-hero-note">
+                <strong>Luồng xử lý</strong>
+                <span>Nhân viên tự khảo sát, quản lý đánh giá kết quả làm việc, HCNS rà soát hồ sơ, BGĐ ra quyết định.</span>
+            </div>
+            <div class="admin-hero-note">
+                <strong>Thông báo</strong>
+                <span>Mỗi bước hoàn tất sẽ tạo thông báo có link cho người xử lý tiếp theo.</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="admin-kpi-strip">
+        <div class="admin-kpi-card">
+            <span class="admin-kpi-label">Tổng phiếu</span>
+            <strong class="admin-kpi-value">@totalItems</strong>
+            <span class="admin-kpi-meta">Theo bộ lọc hiện tại</span>
+        </div>
+        <div class="admin-kpi-card">
+            <span class="admin-kpi-label">Chờ nhân viên</span>
+            <strong class="admin-kpi-value">@waitingEmployee</strong>
+            <span class="admin-kpi-meta">Phiếu khảo sát thử việc</span>
+        </div>
+        <div class="admin-kpi-card">
+            <span class="admin-kpi-label">Chờ quản lý</span>
+            <strong class="admin-kpi-value">@waitingManager</strong>
+            <span class="admin-kpi-meta">Đánh giá trực tiếp</span>
+        </div>
+        <div class="admin-kpi-card">
+            <span class="admin-kpi-label">Chờ HCNS/BGĐ</span>
+            <strong class="admin-kpi-value">@(waitingHr + waitingBgd)</strong>
+            <span class="admin-kpi-meta">@completed phiếu đã hoàn tất</span>
+        </div>
+    </div>
+
+    <div class="card admin-list-card">
+        <div class="card-body">
+            <div class="admin-list-header">
+                <div class="admin-list-copy">
+                    <span class="admin-list-kicker">Danh sách</span>
+                    <h5 class="admin-list-title">Phiếu đánh giá thử việc</h5>
+                    <p class="admin-list-note">Bảng hiển thị theo phạm vi quyền của tài khoản đang đăng nhập.</p>
+                </div>
+                <form method="get" class="employee-evaluation-filter">
+                    <input type="search" class="form-control" name="token" value="@Model.Token" placeholder="Tìm nhân viên" />
+                    <select class="form-select" name="status">
+                        <option value="">Tất cả trạng thái</option>
+                        <option value="0" selected="@(Model.FilterStatus == 0 ? "selected" : null)">Chờ nhân viên</option>
+                        <option value="1" selected="@(Model.FilterStatus == 1 ? "selected" : null)">Chờ quản lý</option>
+                        <option value="2" selected="@(Model.FilterStatus == 2 ? "selected" : null)">Chờ HCNS</option>
+                        <option value="3" selected="@(Model.FilterStatus == 3 ? "selected" : null)">Chờ BGĐ</option>
+                        <option value="4" selected="@(Model.FilterStatus == 4 ? "selected" : null)">Đã phê duyệt</option>
+                        <option value="5" selected="@(Model.FilterStatus == 5 ? "selected" : null)">Không phê duyệt</option>
+                    </select>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="bi bi-search"></i>
+                        Lọc
+                    </button>
+                </form>
+            </div>
+
+            <div class="table-responsive admin-table-scroll">
+                <table class="table table-striped table-admin-compact employee-evaluation-table">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Nhân viên</th>
+                            <th>Thử việc</th>
+                            <th>Trạng thái</th>
+                            <th>Đánh giá</th>
+                            <th class="text-center">Thao tác</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (var i = 0; i < items.Count; i++)
+                        {
+                            var item = items[i];
+                            <tr>
+                                <td class="text-nowrap">@(i + 1)</td>
+                                <td>
+                                    <div class="table-stack">
+                                        <div class="table-stack-title">@item.EmployeeName</div>
+                                        <div class="table-stack-subtitle">@item.UserName</div>
+                                        <div class="table-stack-meta">
+                                            <span class="table-info-chip">@item.DepartmentName</span>
+                                            <span class="table-info-chip">@item.PositionName</span>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td>
+                                    <div class="table-stack">
+                                        <div class="table-stack-title">@item.ProbationStartDateDisplay - @item.ProbationEndDateDisplay</div>
+                                        <div class="table-stack-subtitle">Quản lý: @(item.ManagerName ?? "Chưa thiết lập")</div>
+                                    </div>
+                                </td>
+                                <td>
+                                    <div class="table-status-stack">
+                                        <span class="badge @Model.GetStatusBadgeClass(item.Status)">@Model.GetStatusText(item.Status)</span>
+                                        <span class="table-info-chip">Chủ xử lý: @Model.GetCurrentOwner(item)</span>
+                                    </div>
+                                </td>
+                                <td>
+                                    <div class="table-stack">
+                                        <div class="table-stack-title">NV: @(item.EmployeeSelfScore?.ToString() ?? "--") / QL: @(item.ManagerScore?.ToString() ?? "--")</div>
+                                        <div class="table-stack-subtitle">Kết quả: @(string.IsNullOrWhiteSpace(item.FinalResult) ? "--" : item.FinalResult)</div>
+                                    </div>
+                                </td>
+                                <td class="text-center">
+                                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="openEvaluation(@item.Id)" title="Xem chi tiết">
+                                        <i class="bi bi-clipboard-check"></i>
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                        @if (items.Count == 0)
+                        {
+                            <tr>
+                                <td colspan="6" class="text-center text-muted py-4">Không có phiếu đánh giá phù hợp.</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</section>
+
+<div class="modal fade" id="evaluationModal" tabindex="-1">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content evaluation-modal">
+            <div class="modal-header">
+                <div>
+                    <div class="text-muted small" id="evaluationCode">EVALUATION</div>
+                    <h5 class="modal-title mb-0" id="evaluationTitle">Chi tiết đánh giá</h5>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div id="evaluationAlert" class="alert d-none"></div>
+                <div id="evaluationHeader" class="evaluation-header-grid mb-3"></div>
+
+                <div class="row g-3">
+                    <div class="col-lg-7">
+                        <div class="evaluation-section">
+                            <h6>1. Phiếu tự đánh giá của nhân viên</h6>
+                            <div id="employeeSurveyReadonly" class="evaluation-readonly"></div>
+                            <form id="employeeSurveyForm" class="evaluation-action-form d-none">
+                                <div class="mb-3">
+                                    <label class="form-label">Điểm tự đánh giá</label>
+                                    <input type="number" min="1" max="10" class="form-control" id="employeeSelfScore" />
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label">Kết quả công việc trong thời gian thử việc</label>
+                                    <textarea class="form-control" id="employeeSelfReview" rows="4"></textarea>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label">Khó khăn hoặc điểm cần hỗ trợ</label>
+                                    <textarea class="form-control" id="employeeDifficulties" rows="3"></textarea>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label">Đề xuất của nhân viên</label>
+                                    <textarea class="form-control" id="employeeProposal" rows="3"></textarea>
+                                </div>
+                                <div id="employeeCriteriaFields" class="evaluation-dynamic-fields"></div>
+                                <button type="button" class="btn btn-primary" onclick="submitEmployeeSurvey()">Gửi phiếu khảo sát</button>
+                            </form>
+                        </div>
+
+                        <div class="evaluation-section">
+                            <h6>2. Đánh giá của quản lý trực tiếp</h6>
+                            <div id="managerReviewReadonly" class="evaluation-readonly"></div>
+                            <form id="managerReviewForm" class="evaluation-action-form d-none">
+                                <div class="mb-3">
+                                    <label class="form-label">Điểm quản lý đánh giá</label>
+                                    <input type="number" min="1" max="10" class="form-control" id="managerScore" />
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label">Kết quả làm việc</label>
+                                    <textarea class="form-control" id="managerWorkResult" rows="4"></textarea>
+                                </div>
+                                <div class="row">
+                                    <div class="col-md-6 mb-3">
+                                        <label class="form-label">Điểm mạnh</label>
+                                        <textarea class="form-control" id="managerStrengths" rows="3"></textarea>
+                                    </div>
+                                    <div class="col-md-6 mb-3">
+                                        <label class="form-label">Điểm cần cải thiện</label>
+                                        <textarea class="form-control" id="managerImprovements" rows="3"></textarea>
+                                    </div>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label">Đề xuất của quản lý</label>
+                                    <select class="form-select" id="managerRecommendation">
+                                        <option value="Continue">Tiếp tục làm việc</option>
+                                        <option value="Extend">Gia hạn thử việc</option>
+                                        <option value="Stop">Không tiếp tục</option>
+                                    </select>
+                                </div>
+                                <div id="managerCriteriaFields" class="evaluation-dynamic-fields"></div>
+                                <button type="button" class="btn btn-primary" onclick="submitManagerReview()">Gửi đánh giá quản lý</button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-5">
+                        <div class="evaluation-section">
+                            <h6>3. Rà soát của Phòng HCNS</h6>
+                            <div id="hrReviewReadonly" class="evaluation-readonly"></div>
+                            <form id="hrReviewForm" class="evaluation-action-form d-none">
+                                <div class="mb-3">
+                                    <label class="form-label">Nhận xét HCNS</label>
+                                    <textarea class="form-control" id="hrComment" rows="4"></textarea>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label">Đề xuất HCNS</label>
+                                    <select class="form-select" id="hrRecommendation">
+                                        <option value="Continue">Tiếp tục làm việc</option>
+                                        <option value="Extend">Gia hạn thử việc</option>
+                                        <option value="Stop">Không tiếp tục</option>
+                                    </select>
+                                </div>
+                                <div id="hrCriteriaFields" class="evaluation-dynamic-fields"></div>
+                                <button type="button" class="btn btn-primary" onclick="submitHrReview()">Gửi HCNS rà soát</button>
+                            </form>
+                        </div>
+
+                        <div class="evaluation-section">
+                            <h6>4. Quyết định của BGĐ</h6>
+                            <div id="bgdDecisionReadonly" class="evaluation-readonly"></div>
+                            <form id="bgdDecisionForm" class="evaluation-action-form d-none">
+                                <div class="mb-3">
+                                    <label class="form-label">Quyết định</label>
+                                    <select class="form-select" id="bgdDecision">
+                                        <option value="Approve">Đạt thử việc</option>
+                                        <option value="Extend">Gia hạn thử việc</option>
+                                        <option value="Reject">Không đạt thử việc</option>
+                                    </select>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label">Kết quả thông báo</label>
+                                    <input type="text" class="form-control" id="finalResult" placeholder="Ví dụ: Đạt thử việc" />
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label">Ghi chú quyết định</label>
+                                    <textarea class="form-control" id="bgdComment" rows="4"></textarea>
+                                </div>
+                                <button type="button" class="btn btn-primary" onclick="submitBgdDecision()">Hoàn tất đánh giá</button>
+                            </form>
+                        </div>
+
+                        <div class="evaluation-section">
+                            <h6>Lịch sử xử lý</h6>
+                            <div id="evaluationHistory" class="evaluation-history"></div>
+                        </div>
+
+                        <div class="evaluation-section">
+                            <h6>File phiếu đánh giá</h6>
+                            <form id="attachmentForm" class="evaluation-attachment-form">
+                                <div class="row g-2">
+                                    <div class="col-md-4">
+                                        <select class="form-select" id="attachmentStep">
+                                            <option value="EMPLOYEE">Nhân viên</option>
+                                            <option value="MANAGER">Quản lý</option>
+                                            <option value="HR">HCNS</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-8">
+                                        <input type="file" class="form-control" id="evaluationAttachmentFile" accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg" />
+                                    </div>
+                                </div>
+                                <button type="button" class="btn btn-outline-primary btn-sm mt-2" onclick="uploadEvaluationAttachment()">
+                                    <i class="bi bi-upload"></i>
+                                    Tải file lên
+                                </button>
+                            </form>
+                            <div id="attachmentList" class="evaluation-attachment-list mt-3"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="createEvaluationModal" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <div class="text-muted small">TẠO PHIẾU THỦ CÔNG</div>
+                    <h5 class="modal-title mb-0">Tạo phiếu đánh giá nhân viên</h5>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div id="createEvaluationAlert" class="alert d-none"></div>
+                <form id="createEvaluationForm">
+                    <div class="row g-3">
+                        <div class="col-md-12">
+                            <label class="form-label">Nhân viên</label>
+                            <input type="text" class="form-control" id="manualEvaluationEmployeeSearch" list="manualEvaluationEmployeeList" placeholder="Gõ tên, username hoặc email để tìm..." autocomplete="off" />
+                            <input type="hidden" id="manualEvaluationEmployeeId" />
+                            <datalist id="manualEvaluationEmployeeList"></datalist>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Ngày bắt đầu thử việc</label>
+                            <input type="date" class="form-control" id="manualEvaluationStartDate" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Ngày hết hạn thử việc</label>
+                            <input type="date" class="form-control" id="manualEvaluationEndDate" />
+                        </div>
+                        <div class="col-md-12">
+                            <label class="form-label">Quản lý trực tiếp</label>
+                            <input type="text" class="form-control" id="manualEvaluationManagerSearch" list="manualEvaluationManagerList" placeholder="Gõ tên hoặc username quản lý..." autocomplete="off" />
+                            <input type="hidden" id="manualEvaluationManagerId" />
+                            <datalist id="manualEvaluationManagerList"></datalist>
+                        </div>
+                        <div class="col-12">
+                            <div id="manualEvaluationEmployeeInfo" class="manual-evaluation-info text-muted">
+                                Chọn nhân viên để hệ thống tự gợi ý ngày thử việc.
+                            </div>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label">Ghi chú</label>
+                            <textarea class="form-control" id="manualEvaluationNote" rows="3" placeholder="Ví dụ: Tạo phiếu theo yêu cầu HCNS"></textarea>
+                        </div>
+                        <div class="col-12">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="manualEvaluationSendNotification" checked />
+                                <label class="form-check-label" for="manualEvaluationSendNotification">Gửi thông báo và email kèm link cho nhân viên sau khi tạo phiếu</label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="d-flex gap-2 mt-3">
+                        <button type="button" class="btn btn-primary" onclick="createManualEvaluation()">
+                            <i class="bi bi-check2-circle"></i>
+                            Tạo phiếu
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Đóng</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="criteriaModal" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <div class="text-muted small">FORM BUILDER</div>
+                    <h5 class="modal-title mb-0">Quản lý tiêu chí khảo sát</h5>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div id="criteriaAlert" class="alert d-none"></div>
+                <form id="criteriaForm" class="criteria-form">
+                    <input type="hidden" id="criterionId" value="0" />
+                    <div class="row g-2">
+                        <div class="col-md-8">
+                            <label class="form-label">Tên tiêu chí/câu hỏi</label>
+                            <input type="text" class="form-control" id="criterionTitle" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">Bước áp dụng</label>
+                            <select class="form-select" id="criterionTargetStep">
+                                <option value="EMPLOYEE">Nhân viên tự đánh giá</option>
+                                <option value="MANAGER">Quản lý đánh giá</option>
+                                <option value="HR">HCNS rà soát</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">Kiểu trả lời</label>
+                            <select class="form-select" id="criterionQuestionType">
+                                <option value="TEXT">Nhập nội dung</option>
+                                <option value="SCORE">Chấm điểm 1-10</option>
+                                <option value="YESNO">Có/Không</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">Thứ tự</label>
+                            <input type="number" class="form-control" id="criterionSortOrder" value="0" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">Trạng thái</label>
+                            <select class="form-select" id="criterionIsActive">
+                                <option value="1">Đang dùng</option>
+                                <option value="0">Tạm ẩn</option>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label">Mô tả/gợi ý</label>
+                            <textarea class="form-control" id="criterionDescription" rows="2"></textarea>
+                        </div>
+                        <div class="col-12">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="criterionIsRequired" />
+                                <label class="form-check-label" for="criterionIsRequired">Bắt buộc trả lời</label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="d-flex gap-2 mt-3">
+                        <button type="button" class="btn btn-primary" onclick="saveCriterion()">Lưu tiêu chí</button>
+                        <button type="button" class="btn btn-outline-secondary" onclick="resetCriterionForm()">Tạo mới</button>
+                    </div>
+                </form>
+                <hr />
+                <div id="criteriaList" class="criteria-list"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Styles {
+    <style>
+        .employee-evaluation-filter {
+            display: grid;
+            grid-template-columns: minmax(180px, 1fr) minmax(180px, 220px) auto;
+            gap: 0.5rem;
+            align-items: center;
+        }
+
+        .evaluation-header-grid {
+            display: grid;
+            gap: 10px;
+            grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+        }
+
+        .evaluation-kpi,
+        .evaluation-section {
+            border: 1px solid #e5e7eb;
+            border-radius: 8px;
+            background: #fff;
+        }
+
+        .evaluation-kpi {
+            padding: 10px 12px;
+        }
+
+        .evaluation-kpi-label {
+            color: #6b7280;
+            font-size: 12px;
+        }
+
+        .evaluation-kpi-value {
+            color: #111827;
+            font-weight: 700;
+        }
+
+        .evaluation-section {
+            padding: 14px;
+            margin-bottom: 14px;
+        }
+
+        .evaluation-section h6 {
+            font-weight: 700;
+            margin-bottom: 12px;
+        }
+
+        .evaluation-readonly {
+            color: #374151;
+            font-size: 0.95rem;
+        }
+
+        .evaluation-readonly-item {
+            margin-bottom: 0.75rem;
+        }
+
+        .evaluation-readonly-item strong {
+            display: block;
+            color: #111827;
+            margin-bottom: 0.15rem;
+        }
+
+        .evaluation-history-item {
+            border-left: 3px solid #d1d5db;
+            padding: 0 0 12px 12px;
+            margin-bottom: 10px;
+        }
+
+        .evaluation-dynamic-fields {
+            border-top: 1px dashed #d1d5db;
+            margin-top: 12px;
+            padding-top: 12px;
+        }
+
+        .evaluation-field-description {
+            color: #6b7280;
+            font-size: 0.875rem;
+            margin: -4px 0 6px;
+        }
+
+        .evaluation-readonly-dynamic {
+            border-top: 1px dashed #d1d5db;
+            margin-top: 10px;
+            padding-top: 10px;
+        }
+
+        .manual-evaluation-info {
+            border: 1px dashed #d1d5db;
+            border-radius: 8px;
+            padding: 10px 12px;
+            background: #f9fafb;
+            font-size: 0.9rem;
+        }
+
+        .criteria-list-item,
+        .evaluation-attachment-item {
+            border: 1px solid #e5e7eb;
+            border-radius: 8px;
+            padding: 10px 12px;
+            margin-bottom: 8px;
+            background: #fff;
+        }
+
+        .criteria-list-item {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+        }
+
+        .criteria-actions {
+            display: flex;
+            flex-shrink: 0;
+            gap: 6px;
+        }
+
+        .criteria-badges {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+            margin-top: 4px;
+        }
+
+        .evaluation-attachment-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .evaluation-attachment-info {
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        @@media (max-width: 768px) {
+            .employee-evaluation-filter {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+}
+
+@section Scripts {
+    <script src="/js/pages/employee-evaluation.js?v=@DateTime.Now.Ticks"></script>
+}

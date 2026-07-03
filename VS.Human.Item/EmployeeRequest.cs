@@ -27,7 +27,8 @@
 
         public EmployeeRequest() : base()
         {
-
+            From = DateTime.Today.AddYears(-2);
+            To = DateTime.Today;
         }
 
 

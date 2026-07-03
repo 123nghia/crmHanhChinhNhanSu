@@ -15,6 +15,7 @@ namespace VS.Human.Business
         Task<bool> DeleteHolidayAsync(int id, int userId);
         Task<int> EvaluateAttendanceRangeAsync(DateTime fromDate, DateTime toDate, int userId);
         Task<AttendanceImportResult> ImportAsync(IFormFile file, int userId);
+        Task<AttendanceImportResult> SyncConfiguredAsync(DateTime fromDate, DateTime toDate, int userId, bool evaluateAttendance = true);
         Task<AttendanceImportResult> SyncFromAccessAsync(DateTime fromDate, DateTime toDate, int userId, bool evaluateAttendance = true);
         Task<AttendanceImportResult> SyncFromDeviceAsync(DateTime fromDate, DateTime toDate, int userId, bool evaluateAttendance = true);
         Task<AttendanceImportResult> SyncFromDirectSqlAsync(DateTime fromDate, DateTime toDate, int userId, bool evaluateAttendance = true);

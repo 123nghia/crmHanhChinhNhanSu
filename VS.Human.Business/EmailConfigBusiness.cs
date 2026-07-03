@@ -202,6 +202,25 @@ namespace VS.Human.Business
 <p>Trân trọng,<br/>HỆ THỐNG QUẢN LÝ NHÂN SỰ VIETSTAR</p>");
 
             yield return CreateTemplate(
+                "EMPLOYEE_EVALUATION_REQUEST",
+                "Phiếu đánh giá thử việc",
+                "Phiếu đánh giá thử việc cần hoàn thành - {{EmployeeName}}",
+                EmailSenderTypes.Hr,
+                @"
+<p>Xin chào {{EmployeeName}},</p>
+<p>Bạn có phiếu khảo sát/đánh giá thử việc cần hoàn thành trên hệ thống.</p>
+<ul>
+    <li>Nhân viên: {{EmployeeName}}</li>
+    <li>Quản lý trực tiếp: {{ManagerName}}</li>
+    <li>Thời gian thử việc: {{ProbationStartDate}} - {{ProbationEndDate}}</li>
+    <li>Hạn hoàn thành: {{DueDate}}</li>
+</ul>
+<p>Vui lòng bấm link dưới đây để thực hiện:</p>
+<p><a href=""{{EvaluationUrl}"">Mở phiếu đánh giá</a></p>
+<p>Nếu link không mở được, vui lòng đăng nhập hệ thống và vào mục Đánh giá nhân viên.</p>
+<p>Trân trọng,<br/>HỆ THỐNG QUẢN LÝ NHÂN SỰ VIETSTAR</p>");
+
+            yield return CreateTemplate(
                 "LEAVE_CREATE",
                 "Đơn nghỉ phép mới",
                 "Đơn xin nghỉ phép mới từ {{EmployeeName}}",

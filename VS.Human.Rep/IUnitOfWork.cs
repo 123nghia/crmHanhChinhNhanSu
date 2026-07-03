@@ -54,6 +54,7 @@
         public ISystemBrandingRep SystemBrandingRep { get; set; }
         public IContractRep ContractRep { get; set; }
         public IReportAnalyticsRep ReportAnalyticsRep { get; set; }
+        public IEmployeeEvaluationRep EmployeeEvaluationRep { get; set; }
 
     }
 }

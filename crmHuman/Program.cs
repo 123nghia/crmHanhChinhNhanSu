@@ -165,6 +165,23 @@ namespace crmHuman
 
                     await scheduler.ScheduleJob(job, trigger);
                 }
+
+                EmployeeEvaluationReminderJob.ServiceProvider = app.Services;
+                var evaluationJobKey = new JobKey("EmployeeEvaluationReminderJob");
+                if (!await scheduler.CheckExists(evaluationJobKey))
+                {
+                    var evaluationJob = JobBuilder.Create<EmployeeEvaluationReminderJob>()
+                        .WithIdentity(evaluationJobKey)
+                        .UsingJobData("DaysBefore", 5)
+                        .Build();
+
+                    var evaluationTrigger = TriggerBuilder.Create()
+                        .WithIdentity("EmployeeEvaluationReminderTrigger")
+                        .WithSchedule(CronScheduleBuilder.DailyAtHourAndMinute(8, 15))
+                        .Build();
+
+                    await scheduler.ScheduleJob(evaluationJob, evaluationTrigger);
+                }
             }
             catch (Exception ex)
             {

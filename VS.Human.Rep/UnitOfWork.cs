@@ -51,6 +51,7 @@
         public ISystemBrandingRep SystemBrandingRep { get; set; }
         public IContractRep ContractRep { get; set; }
         public IReportAnalyticsRep ReportAnalyticsRep { get; set; }
+        public IEmployeeEvaluationRep EmployeeEvaluationRep { get; set; }
         public UnitOfWork(
             IHDLDItemRep hDLDItemRep,
             IRelationItemRep relationItemRep,
@@ -93,7 +94,8 @@
             IUserThemeSettingRep userThemeSettingRep,
             ISystemBrandingRep systemBrandingRep,
             IContractRep contractRep,
-            IReportAnalyticsRep reportAnalyticsRep
+            IReportAnalyticsRep reportAnalyticsRep,
+            IEmployeeEvaluationRep employeeEvaluationRep
             )
         {
             this.BHXHItemRep = bHXHItemRep;
@@ -139,6 +141,7 @@
             SystemBrandingRep = systemBrandingRep;
             ContractRep = contractRep;
             ReportAnalyticsRep = reportAnalyticsRep;
+            EmployeeEvaluationRep = employeeEvaluationRep;
         }
     }
 }

@@ -438,7 +438,7 @@ namespace crmHuman.Pages.Attendance
 
         private async Task<AttendanceImportResult> SyncAttendanceRangeAsync(DateTime fromDate, DateTime toDate, bool evaluateAttendance)
         {
-            return await _attendanceBusiness.SyncFromDeviceAsync(fromDate, toDate, UserData.UserId, evaluateAttendance);
+            return await _attendanceBusiness.SyncConfiguredAsync(fromDate, toDate, UserData.UserId, evaluateAttendance);
         }
 
         private bool IsFullAccessRole()

@@ -19,6 +19,7 @@ namespace VS.Human.Item
 
         public string? GroupName { get; set; }
         public int? GroupId { get; set; }
+        public int? ManagerId { get; set; }
 
         public string? LineCode { get; set; }
         public string? FingerprintCode { get; set; }
