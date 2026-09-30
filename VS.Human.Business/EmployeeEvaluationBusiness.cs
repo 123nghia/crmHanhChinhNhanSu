@@ -20,6 +20,11 @@ namespace VS.Human.Business
         private const string EntityType = "EMPLOYEE_EVALUATION";
         private const string NotificationType = "EmployeeEvaluation";
         private const string EvaluationRequestTemplateCode = "EMPLOYEE_EVALUATION_REQUEST";
+        private const string EvaluationManagerReviewTemplateCode = "EMPLOYEE_EVALUATION_MANAGER_REVIEW";
+        private const string EvaluationNoManagerTemplateCode = "EMPLOYEE_EVALUATION_NO_MANAGER";
+        private const string EvaluationHrReviewTemplateCode = "EMPLOYEE_EVALUATION_HR_REVIEW";
+        private const string EvaluationBgdReviewTemplateCode = "EMPLOYEE_EVALUATION_BGD_REVIEW";
+        private const string EvaluationResultTemplateCode = "EMPLOYEE_EVALUATION_RESULT";
 
         private const int StatusWaitingEmployeeSurvey = 0;
         private const int StatusWaitingManager = 1;
@@ -290,6 +295,12 @@ namespace VS.Human.Business
                     "ACTION_REQUIRED",
                     DateTime.Now.AddDays(2),
                     userId);
+
+                await TrySendEvaluationStageEmailAsync(
+                    EvaluationManagerReviewTemplateCode,
+                    after,
+                    new[] { after.ManagerId.Value },
+                    userId);
             }
             else
             {
@@ -300,6 +311,15 @@ namespace VS.Human.Business
                     "ACTION_REQUIRED",
                     DateTime.Now.AddDays(1),
                     userId);
+
+                if (after != null)
+                {
+                    await TrySendEvaluationStageEmailAsync(
+                        EvaluationNoManagerTemplateCode,
+                        after,
+                        await GetRoleUserIdsAsync(RoleHcns),
+                        userId);
+                }
             }
 
             return true;
@@ -334,6 +354,15 @@ namespace VS.Human.Business
                 DateTime.Now.AddDays(1),
                 userId);
 
+            if (after != null)
+            {
+                await TrySendEvaluationStageEmailAsync(
+                    EvaluationHrReviewTemplateCode,
+                    after,
+                    await GetRoleUserIdsAsync(RoleHcns),
+                    userId);
+            }
+
             return true;
         }
 
@@ -364,6 +393,15 @@ namespace VS.Human.Business
                 "ACTION_REQUIRED",
                 DateTime.Now.AddDays(2),
                 userId);
+
+            if (after != null)
+            {
+                await TrySendEvaluationStageEmailAsync(
+                    EvaluationBgdReviewTemplateCode,
+                    after,
+                    await GetRoleUserIdsAsync(RoleBgd),
+                    userId);
+            }
 
             return true;
         }
@@ -415,6 +453,12 @@ namespace VS.Human.Business
                     null,
                     userId);
             }
+
+            await TrySendEvaluationStageEmailAsync(
+                EvaluationResultTemplateCode,
+                after,
+                receivers,
+                userId);
 
             return true;
         }
@@ -698,6 +742,120 @@ namespace VS.Human.Business
                     evaluationId,
                     employeeId);
             }
+        }
+
+        private async Task TrySendEvaluationStageEmailAsync(
+            string templateCode,
+            EmployeeEvaluationIndexModel evaluation,
+            IEnumerable<int> recipientIds,
+            int? senderId)
+        {
+            try
+            {
+                if (evaluation == null || evaluation.Id <= 0 || string.IsNullOrWhiteSpace(templateCode))
+                {
+                    return;
+                }
+
+                var employee = await _unitOfWork.EmployeeRep.GetById(evaluation.EmployeeId);
+                if (employee == null || employee.Id <= 0)
+                {
+                    return;
+                }
+
+                var toEmails = await GetPreferredEmailsAsync(recipientIds);
+                if (toEmails.Count == 0)
+                {
+                    _logger.LogWarning(
+                        "Skip employee evaluation stage email because no recipient has a valid email. EvaluationId={EvaluationId}, Template={TemplateCode}",
+                        evaluation.Id,
+                        templateCode);
+                    return;
+                }
+
+                Employee? manager = null;
+                if (evaluation.ManagerId.HasValue && evaluation.ManagerId.Value > 0)
+                {
+                    manager = await _unitOfWork.EmployeeRep.GetById(evaluation.ManagerId.Value);
+                }
+
+                var effectiveSenderId = senderId.GetValueOrDefault() > 0 ? senderId.Value : employee.Id;
+                await _emailConfigBusiness.EnsureDefaultTemplates(effectiveSenderId);
+
+                var tokens = BuildEvaluationEmailTokens(
+                    evaluation.Id,
+                    employee,
+                    manager,
+                    evaluation.ProbationStartDate,
+                    evaluation.ProbationEndDate);
+                tokens["EvaluationStatus"] = GetStatusText(evaluation.Status);
+                tokens["EmployeeSelfScore"] = evaluation.EmployeeSelfScore?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+                tokens["ManagerScore"] = evaluation.ManagerScore?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+                tokens["ManagerWorkResult"] = evaluation.ManagerWorkResult ?? string.Empty;
+                tokens["ManagerRecommendation"] = evaluation.ManagerRecommendation ?? string.Empty;
+                tokens["HrComment"] = evaluation.HrComment ?? string.Empty;
+                tokens["HrRecommendation"] = evaluation.HrRecommendation ?? string.Empty;
+                tokens["BgdDecision"] = GetDecisionText(evaluation.BgdDecision);
+                tokens["BgdComment"] = evaluation.BgdComment ?? string.Empty;
+                tokens["FinalResult"] = evaluation.FinalResult ?? GetDecisionText(evaluation.BgdDecision);
+
+                var sendResult = await _emailService.SendTemplateWithErrorAsync(
+                    templateCode,
+                    toEmails,
+                    tokens,
+                    null,
+                    null,
+                    evaluation.ManagerId,
+                    effectiveSenderId,
+                    new EmailSendContext
+                    {
+                        RelatedEntityType = EntityType,
+                        RelatedEntityId = evaluation.Id
+                    });
+
+                if (!sendResult.Success)
+                {
+                    _logger.LogWarning(
+                        "Employee evaluation stage email failed. EvaluationId={EvaluationId}, Template={TemplateCode}, Recipients={Recipients}, Error={Error}",
+                        evaluation.Id,
+                        templateCode,
+                        string.Join(", ", toEmails),
+                        sendResult.Error ?? "Unknown error");
+                    return;
+                }
+
+                _logger.LogInformation(
+                    "Employee evaluation stage email sent. EvaluationId={EvaluationId}, Template={TemplateCode}, Recipients={Recipients}",
+                    evaluation.Id,
+                    templateCode,
+                    string.Join(", ", toEmails));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Unexpected error while sending employee evaluation stage email. EvaluationId={EvaluationId}, Template={TemplateCode}",
+                    evaluation?.Id,
+                    templateCode);
+            }
+        }
+
+        private async Task<List<string>> GetPreferredEmailsAsync(IEnumerable<int>? employeeIds)
+        {
+            var emails = new List<string>();
+            foreach (var employeeId in employeeIds?.Where(id => id > 0).Distinct() ?? Enumerable.Empty<int>())
+            {
+                var employee = await _unitOfWork.EmployeeRep.GetById(employeeId);
+                var email = GetPreferredEmail(employee);
+                if (!string.IsNullOrWhiteSpace(email))
+                {
+                    emails.Add(email);
+                }
+            }
+
+            return emails
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
         }
 
         private Dictionary<string, string> BuildEvaluationEmailTokens(

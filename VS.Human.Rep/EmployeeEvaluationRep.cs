@@ -457,6 +457,9 @@ WHERE ISNULL(e.Deleted, 0) = 0
         OR statusWork.StatusWorkText COLLATE Latin1_General_CI_AI LIKE N'%probation%'
       )
   AND e.Onboard IS NOT NULL
+  -- TTS không thuộc luồng gửi phiếu đánh giá thử việc tự động.
+  AND ISNULL(dbo.getDisplayMasterData(e.PositionCode), e.PositionCode) COLLATE Latin1_General_CI_AI NOT LIKE N'%TTS%'
+  AND ISNULL(dbo.getDisplayMasterData(e.PositionCode), e.PositionCode) COLLATE Latin1_General_CI_AI NOT LIKE N'%thuc tap%'
   AND DATEADD(month, 2, CAST(e.Onboard AS date)) BETWEEN @FromDate AND @ToDate
   AND NOT EXISTS
   (

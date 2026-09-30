@@ -54,6 +54,10 @@ namespace VS.Human.Business
                     {
                         fixedBody = EnsureLeaveTemplateDeepLink(fixedBody);
                     }
+                    if (IsEvaluationTemplateCode(defaultTemplate.Code))
+                    {
+                        fixedBody = EnsureEvaluationTemplateLink(fixedBody);
+                    }
 
                     if (existing.Subject != fixedSubject)
                     {
@@ -102,6 +106,23 @@ namespace VS.Human.Business
         {
             return !string.IsNullOrWhiteSpace(code)
                 && code.StartsWith("LEAVE_", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsEvaluationTemplateCode(string? code)
+        {
+            return !string.IsNullOrWhiteSpace(code)
+                && code.StartsWith("EMPLOYEE_EVALUATION_", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string? EnsureEvaluationTemplateLink(string? body)
+        {
+            if (string.IsNullOrWhiteSpace(body))
+            {
+                return body;
+            }
+
+            // Sửa mẫu cũ bị thiếu một dấu ngoặc đóng trong token EvaluationUrl.
+            return body.Replace("{{EvaluationUrl}\"", "{{EvaluationUrl}}\"", StringComparison.OrdinalIgnoreCase);
         }
 
         private static string? EnsureLeaveTemplateDeepLink(string? body)
@@ -216,8 +237,86 @@ namespace VS.Human.Business
     <li>Hạn hoàn thành: {{DueDate}}</li>
 </ul>
 <p>Vui lòng bấm link dưới đây để thực hiện:</p>
-<p><a href=""{{EvaluationUrl}"">Mở phiếu đánh giá</a></p>
+<p><a href=""{{EvaluationUrl}}"">Mở phiếu đánh giá</a></p>
 <p>Nếu link không mở được, vui lòng đăng nhập hệ thống và vào mục Đánh giá nhân viên.</p>
+            <p>Trân trọng,<br/>HỆ THỐNG QUẢN LÝ NHÂN SỰ VIETSTAR</p>");
+
+            yield return CreateTemplate(
+                "EMPLOYEE_EVALUATION_NO_MANAGER",
+                "Đánh giá thử việc - chưa có quản lý",
+                "Phiếu đánh giá thử việc của {{EmployeeName}} chưa có quản lý trực tiếp",
+                EmailSenderTypes.Hr,
+                @"
+<p>Kính gửi Phòng HCNS,</p>
+<p>Nhân viên {{EmployeeName}} đã hoàn thành phần tự đánh giá thử việc nhưng phiếu chưa có quản lý trực tiếp để xử lý.</p>
+<p>Vui lòng kiểm tra, cập nhật quản lý hoặc tiếp tục xử lý phiếu trên hệ thống:</p>
+<p><a href=""{{EvaluationUrl}}"">Mở phiếu đánh giá</a></p>
+<p>Trân trọng,<br/>HỆ THỐNG QUẢN LÝ NHÂN SỰ VIETSTAR</p>");
+
+            yield return CreateTemplate(
+                "EMPLOYEE_EVALUATION_MANAGER_REVIEW",
+                "Đánh giá thử việc - chờ quản lý",
+                "Phiếu đánh giá thử việc của {{EmployeeName}} đang chờ quản lý đánh giá",
+                EmailSenderTypes.Hr,
+                @"
+<p>Kính gửi {{ManagerName}},</p>
+<p>Nhân viên {{EmployeeName}} đã hoàn thành phần tự đánh giá thử việc.</p>
+<ul>
+    <li>Thời gian thử việc: {{ProbationStartDate}} - {{ProbationEndDate}}</li>
+    <li>Hạn xử lý: {{DueDate}}</li>
+</ul>
+<p>Vui lòng đăng nhập để thực hiện phần đánh giá của quản lý:</p>
+<p><a href=""{{EvaluationUrl}}"">Mở phiếu đánh giá</a></p>
+<p>Trân trọng,<br/>HỆ THỐNG QUẢN LÝ NHÂN SỰ VIETSTAR</p>");
+
+            yield return CreateTemplate(
+                "EMPLOYEE_EVALUATION_HR_REVIEW",
+                "Đánh giá thử việc - chờ HCNS",
+                "Phiếu đánh giá thử việc của {{EmployeeName}} đang chờ HCNS rà soát",
+                EmailSenderTypes.Hr,
+                @"
+<p>Kính gửi Phòng HCNS,</p>
+<p>Quản lý trực tiếp đã hoàn thành đánh giá thử việc của nhân viên {{EmployeeName}}.</p>
+<ul>
+    <li>Kết quả công việc: {{ManagerWorkResult}}</li>
+    <li>Đề xuất của quản lý: {{ManagerRecommendation}}</li>
+</ul>
+<p>Vui lòng đăng nhập để rà soát và hoàn tất phần HCNS:</p>
+<p><a href=""{{EvaluationUrl}}"">Mở phiếu đánh giá</a></p>
+<p>Trân trọng,<br/>HỆ THỐNG QUẢN LÝ NHÂN SỰ VIETSTAR</p>");
+
+            yield return CreateTemplate(
+                "EMPLOYEE_EVALUATION_BGD_REVIEW",
+                "Đánh giá thử việc - chờ BGĐ",
+                "Phiếu đánh giá thử việc của {{EmployeeName}} đang chờ BGĐ quyết định",
+                EmailSenderTypes.Hr,
+                @"
+<p>Kính gửi Ban Giám đốc,</p>
+<p>Phòng HCNS đã hoàn tất rà soát đánh giá thử việc của nhân viên {{EmployeeName}}.</p>
+<ul>
+    <li>Đề xuất của quản lý: {{ManagerRecommendation}}</li>
+    <li>Đề xuất của HCNS: {{HrRecommendation}}</li>
+    <li>Nhận xét HCNS: {{HrComment}}</li>
+</ul>
+<p>Vui lòng đăng nhập để xem hồ sơ và đưa ra quyết định:</p>
+<p><a href=""{{EvaluationUrl}}"">Mở phiếu đánh giá</a></p>
+<p>Trân trọng,<br/>HỆ THỐNG QUẢN LÝ NHÂN SỰ VIETSTAR</p>");
+
+            yield return CreateTemplate(
+                "EMPLOYEE_EVALUATION_RESULT",
+                "Kết quả đánh giá thử việc",
+                "Kết quả đánh giá thử việc của {{EmployeeName}}: {{FinalResult}}",
+                EmailSenderTypes.Hr,
+                @"
+<p>Xin chào,</p>
+<p>Đánh giá thử việc của nhân viên <strong>{{EmployeeName}}</strong> đã có quyết định của Ban Giám đốc.</p>
+<ul>
+    <li>Kết quả: <strong>{{FinalResult}}</strong></li>
+    <li>Quyết định BGĐ: {{BgdDecision}}</li>
+    <li>Ý kiến BGĐ: {{BgdComment}}</li>
+</ul>
+<p>Vui lòng đăng nhập để xem đầy đủ thông tin phiếu đánh giá:</p>
+<p><a href=""{{EvaluationUrl}}"">Xem kết quả đánh giá</a></p>
 <p>Trân trọng,<br/>HỆ THỐNG QUẢN LÝ NHÂN SỰ VIETSTAR</p>");
 
             yield return CreateTemplate(
