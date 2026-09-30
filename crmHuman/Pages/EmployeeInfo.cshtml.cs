@@ -734,7 +734,7 @@ namespace crmHuman.Pages
             
             var dataAllMaster = await _masterDataBussiness.GetAll(new CommonRequest());
             DataMasterData = dataAllMaster ?? new BaseList { Data = new List<object>() };
-            DataDepartment = await LoadMasterDataItemsAsync(1, 2, 5, 7, 8, 11, 14);
+            DataDepartment = await LoadMasterDataItemsAsync(1, 2, 5, 7, 8, 9, 11, 14);
             ReligionOptions = await LoadMasterDataItemsAsync(20);
             EthnicityOptions = await LoadMasterDataItemsAsync(21);
             MaritalStatusOptions = await LoadMasterDataItemsAsync(13);
