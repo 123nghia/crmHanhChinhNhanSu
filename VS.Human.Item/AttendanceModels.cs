@@ -25,6 +25,9 @@ namespace VS.Human.Item
         public string? DepartmentText { get; set; }
         public string? PositionText { get; set; }
         public decimal? TotalWorkDays { get; set; }
+        public decimal TotalPaidLeaveDays { get; set; }
+        public decimal TotalUnpaidLeaveDays { get; set; }
+        public decimal TotalPayableDays { get; set; }
         public decimal? TotalWorkHours { get; set; }
         public decimal? TotalOvertimeHours { get; set; }
         public decimal? TotalHours { get; set; }
@@ -42,6 +45,9 @@ namespace VS.Human.Item
         public TimeSpan? CheckIn { get; set; }
         public TimeSpan? CheckOut { get; set; }
         public decimal? WorkDay { get; set; }
+        public decimal PaidLeaveDays { get; set; }
+        public decimal UnpaidLeaveDays { get; set; }
+        public decimal PayableDays => (WorkDay ?? 0m) + PaidLeaveDays;
         public decimal? WorkHours { get; set; }
         public decimal? WorkDayPlus { get; set; }
         public decimal? WorkHoursPlus { get; set; }
@@ -85,6 +91,14 @@ namespace VS.Human.Item
         public string HolidayName { get; set; } = string.Empty;
         public DateTime FromDate { get; set; }
         public DateTime ToDate { get; set; }
+        public bool IsPaid { get; set; } = true;
         public bool IsActive { get; set; } = true;
+    }
+
+    public class AttendanceLeaveTypeRuleModel
+    {
+        public string LeaveTypeCode { get; set; } = string.Empty;
+        public string? LeaveTypeName { get; set; }
+        public bool IsPaid { get; set; }
     }
 }

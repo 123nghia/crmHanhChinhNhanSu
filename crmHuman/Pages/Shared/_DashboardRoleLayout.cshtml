@@ -168,8 +168,8 @@
                         @if (showLeaveApproval)
                         {
                             <a class="workspace-stat-card" href="/Leave/LeaveApproval">
-                                <span class="workspace-stat-label">Chờ tôi duyệt</span>
-                                <strong>@(leaveStats?.PendingApproval ?? 0)</strong>
+                                <span class="workspace-stat-label">@(roleCode == "1" ? "Chờ duyệt (quản trị)" : "Chờ tôi duyệt")</span>
+                                <strong>@(Model.ActionCenter?.MyTaskCount ?? 0)</strong>
                                 <small>Mở hộp duyệt</small>
                             </a>
                         }
@@ -279,23 +279,23 @@
                             <div class="row g-3 mt-1">
                                 <div class="col-lg-3 col-md-6">
                                     <a class="action-tile" href="@actionCenterHref">
-                                        <span class="action-tile-label">Chờ tôi xử lý</span>
-                                        <strong>@(Model.ActionCenter?.MyTasks?.Count ?? 0)</strong>
-                                        <small>@((Model.ActionCenter?.MyTasks?.Count(x => x.IsOverdue) ?? 0)) quá hạn</small>
+                                        <span class="action-tile-label">@(roleCode == "1" ? "Chờ xử lý (quản trị)" : "Chờ tôi xử lý")</span>
+                                        <strong>@(Model.ActionCenter?.MyTaskCount ?? 0)</strong>
+                                        <small>@(Model.ActionCenter?.MyOverdueTaskCount ?? 0) quá hạn</small>
                                     </a>
                                 </div>
                                 <div class="col-lg-3 col-md-6">
                                     <a class="action-tile" href="@actionCenterHref">
-                                        <span class="action-tile-label">Sắp/đã quá SLA</span>
+                                        <span class="action-tile-label">Đã quá SLA</span>
                                         <strong>@(Model.ActionCenter?.WorkflowHealth?.Sum(x => x.OverdueCount) ?? 0)</strong>
-                                        <small>theo Quản lý / HCNS / BGD</small>
+                                        <small>Trong phạm vi xử lý của bạn</small>
                                     </a>
                                 </div>
                                 <div class="col-lg-3 col-md-6">
                                     <a class="action-tile" href="/Notifications">
-                                        <span class="action-tile-label">Sự cố hệ thống</span>
+                                        <span class="action-tile-label">Cần kiểm tra</span>
                                         <strong>@(Model.ActionCenter?.SystemIssues?.Sum(x => x.Count) ?? 0)</strong>
-                                        <small>mail / đồng bộ chấm công</small>
+                                        <small>Email 7 ngày / đồng bộ phép</small>
                                     </a>
                                 </div>
                                 @if (showRecruitmentStats)
@@ -318,7 +318,7 @@
                                                 <th>Yêu cầu</th>
                                                 <th>Bước xử lý</th>
                                                 <th>Người phụ trách</th>
-                                                <th>Thời gian chờ</th>
+                                                <th>Chờ ở bước hiện tại</th>
                                                 <th>SLA</th>
                                                 <th></th>
                                             </tr>
@@ -333,7 +333,10 @@
                                                     </td>
                                                     <td>@task.CurrentStep</td>
                                                     <td>@(task.CurrentOwnerName ?? "--")</td>
-                                                    <td>@task.WaitingHours h</td>
+                                                    <td title="SLA tính theo giờ liên tục; hạn xử lý: @task.DueAt?.ToString("dd/MM/yyyy HH:mm")">
+                                                        <div>@task.WaitingTimeText</div>
+                                                        <div class="text-muted small">Từ @task.StepStartedAt.ToString("dd/MM/yyyy HH:mm")</div>
+                                                    </td>
                                                     <td>
                                                         @if (task.IsOverdue)
                                                         {
@@ -350,11 +353,12 @@
                                         </tbody>
                                     </table>
                                 </div>
+                                <div class="text-muted small mt-2">Hiển thị @(Math.Min(6, Model.ActionCenter.MyTasks.Count))/@Model.ActionCenter.MyTaskCount yêu cầu. SLA tính theo giờ liên tục, kể cả ngày nghỉ.</div>
                             }
                             <div class="row g-3 mt-1">
                                 <div class="col-lg-6">
                                     <div class="mini-panel">
-                                        <div class="fw-semibold mb-2">Tình trạng luồng duyệt</div>
+                                        <div class="fw-semibold mb-2">Luồng duyệt trong phạm vi xử lý</div>
                                         @foreach (var item in Model.ActionCenter?.WorkflowHealth ?? new List<VS.Human.Rep.Model.WorkflowHealthItem>())
                                         {
                                             <div class="d-flex justify-content-between small py-1">

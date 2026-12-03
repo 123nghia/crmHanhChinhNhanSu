@@ -1024,6 +1024,11 @@ namespace crmHuman.Services
                 .OrderBy(date => date)
                 .ToList();
 
+            if (dates.Count == 0) return;
+            if (!(await _attendanceBusiness.GetDepartmentRulesAsync()).Any(rule => rule.IsActive))
+                throw new InvalidOperationException("Đã đồng bộ lượt quẹt nhưng chưa thể tính công vì chưa có ca đang áp dụng. Admin cần bật ca trong Cấu hình chấm công.");
+            var failedDates = new List<DateTime>();
+
             foreach (var date in dates)
             {
                 stoppingToken.ThrowIfCancellationRequested();
@@ -1039,18 +1044,21 @@ namespace crmHuman.Services
                 _logger.LogInformation(
                     "[Attendance] Recalculation triggered (date={Date})",
                     date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-                await RunRecalculationForDateAsync(date, options, stoppingToken);
+                if (!await RunRecalculationForDateAsync(date, options, stoppingToken)) failedDates.Add(date);
             }
+            if (failedDates.Count > 0)
+                throw new InvalidOperationException("Đã đồng bộ lượt quẹt nhưng chưa tính lại công thành công cho các ngày: "
+                    + string.Join(", ", failedDates.Select(date => date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture))));
         }
 
-        private async Task RunRecalculationForDateAsync(
+        private async Task<bool> RunRecalculationForDateAsync(
             DateTime targetDate,
             AttendanceMachineOptions options,
             CancellationToken stoppingToken)
         {
             if (!await TryEnterJobLockAsync(_dailyFinalizationLock, "Daily finalization", stoppingToken))
             {
-                return;
+                return false;
             }
 
             AttendanceDistributedLock? distributedLock = null;
@@ -1064,12 +1072,12 @@ namespace crmHuman.Services
                     stoppingToken);
                 if (distributedLock == null)
                 {
-                    return;
+                    return false;
                 }
 
                 if (await IsAttendanceDateLockedAsync(targetDate, stoppingToken))
                 {
-                    return;
+                    return true;
                 }
 
                 jobLogId = await BeginJobLogAsync("Recalculation", targetDate, targetDate, stoppingToken);
@@ -1077,25 +1085,28 @@ namespace crmHuman.Services
                     "[Attendance] Daily finalization started (date={Date})",
                     targetDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
 
-                var updatedCount = await _attendanceBusiness.EvaluateAttendanceRangeAsync(
+                var evaluation = await _attendanceBusiness.RecalculateAttendanceRangeAsync(
                     targetDate,
                     targetDate,
                     options.RealtimeSyncUserId);
+                var updatedCount = evaluation.UpdatedCount;
                 await LogMissingPunchWarningsAsync(targetDate, stoppingToken);
 
                 stopwatch.Stop();
                 await CompleteJobLogAsync(
                     jobLogId,
-                    "Completed",
+                    evaluation.HasWarnings ? "CompletedWarnings" : "Completed",
                     stopwatch.ElapsedMilliseconds,
-                    $"Recalculation completed. Updated {updatedCount} row(s).",
+                    evaluation.Message,
                     stoppingToken);
 
                 _logger.LogInformation(
                     "[Attendance] Daily finalization completed (date={Date}, updated={UpdatedCount})",
                     targetDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     updatedCount);
+                return true;
             }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
                 stopwatch.Stop();
@@ -1104,6 +1115,7 @@ namespace crmHuman.Services
                     ex,
                     "Attendance recalculation failed for {WorkDate:yyyy-MM-dd}.",
                     targetDate);
+                return false;
             }
             finally
             {
@@ -1138,13 +1150,6 @@ SELECT CASE WHEN EXISTS
       AND ISNULL(Deleted, 0) = 0
       AND @WorkDate >= RangeFrom
       AND @WorkDate <= RangeTo
-)
-OR EXISTS
-(
-    SELECT 1
-    FROM dbo.AttendanceRecords
-    WHERE WorkDate = @WorkDate
-      AND ISNULL(IsLocked, 0) = 1
 )
 THEN 1 ELSE 0 END;";
                 command.Parameters.AddWithValue("@WorkDate", workDate.Date);

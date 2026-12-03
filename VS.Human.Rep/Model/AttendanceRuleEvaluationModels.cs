@@ -12,6 +12,7 @@ namespace VS.Human.Rep.Model
         public TimeSpan? CheckOut { get; set; }
         public decimal? WorkDay { get; set; }
         public decimal? WorkHours { get; set; }
+        public decimal? WorkHoursPlus { get; set; }
         public decimal? TotalHours { get; set; }
         public int? LateMinutes { get; set; }
         public int? EarlyMinutes { get; set; }
@@ -40,17 +41,23 @@ namespace VS.Human.Rep.Model
         public DateTime ToDate { get; set; }
         public string? LeaveTypeCode { get; set; }
         public string? LeaveTypeName { get; set; }
+        public decimal? NumDays { get; set; }
+        public bool IsPaid { get; set; }
+        public decimal DayFraction { get; set; } = 1m;
     }
 
     public class AttendanceEvaluationUpdate
     {
         public int Id { get; set; }
         public decimal? WorkDay { get; set; }
+        public decimal PaidLeaveDays { get; set; }
+        public decimal UnpaidLeaveDays { get; set; }
         public decimal? WorkHours { get; set; }
         public decimal? TotalHours { get; set; }
         public int? LateMinutes { get; set; }
         public int? EarlyMinutes { get; set; }
         public string? Symbol { get; set; }
+        public string? SymbolPlus { get; set; }
         public string? ShiftName { get; set; }
     }
 }

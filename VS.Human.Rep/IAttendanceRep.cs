@@ -12,6 +12,8 @@ namespace VS.Human.Rep
         Task<bool> UpsertDepartmentRuleAsync(AttendanceDepartmentRuleModel rule, int userId);
         Task<bool> DeleteDepartmentRuleAsync(int id, int userId);
         Task<List<AttendanceHolidayModel>> GetHolidaysAsync();
+        Task<List<AttendanceLeaveTypeRuleModel>> GetLeaveTypeRulesAsync();
+        Task<bool> SaveLeaveTypeRuleAsync(string leaveTypeCode, bool isPaid, int userId);
         Task<bool> UpsertHolidayAsync(AttendanceHolidayModel holiday, int userId);
         Task<bool> DeleteHolidayAsync(int id, int userId);
         Task<List<AttendanceHolidayModel>> GetHolidaysForEvaluationAsync(DateTime fromDate, DateTime toDate);

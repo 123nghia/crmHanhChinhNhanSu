@@ -93,7 +93,15 @@ IF (@RoleCode IN ('1','8') OR (@RoleCode = '2' AND @UserName = 'VS061'))
     WHERE ISNULL(e.Deleted, 0) = 0
       AND ISNULL(e.FingerprintCode, '') <> ''
       AND (e.Onboard IS NULL OR CAST(e.Onboard AS date) <= @ToDate)
-      AND (e.ResignationDate IS NULL OR CAST(e.ResignationDate AS date) >= @FromDate)
+      -- The all-employee view is the operational attendance list.  Do not keep former
+      -- employees in it just because their resignation date overlaps an old
+      -- report range.  A deliberate employee selection still allows viewing
+      -- that employee's historical attendance.
+      AND (
+            @EmployeeId IS NOT NULL
+            OR e.ResignationDate IS NULL
+            OR CAST(e.ResignationDate AS date) >= @Today
+          )
       AND (@EmployeeId IS NULL OR e.Id = @EmployeeId)
       AND (@FingerprintCode = '' OR e.FingerprintCode = @FingerprintCode)
       AND (
@@ -141,6 +149,8 @@ Daily AS
         ed.DepartmentText,
         ed.PositionText,
         ISNULL(att.WorkDay, 0) AS WorkDay,
+    ISNULL(att.PaidLeaveDays, 0) AS PaidLeaveDays,
+    ISNULL(att.UnpaidLeaveDays, 0) AS UnpaidLeaveDays,
         ISNULL(att.WorkHours, 0) AS WorkHours,
         ISNULL(att.WorkHoursPlus, 0) AS WorkHoursPlus,
         ISNULL(att.TotalHours, ISNULL(att.WorkHours, 0)) AS TotalHours,
@@ -186,6 +196,8 @@ Daily AS
             a.CheckIn,
             a.CheckOut,
             a.WorkDay,
+        a.PaidLeaveDays,
+        a.UnpaidLeaveDays,
             a.WorkHours,
             a.WorkHoursPlus,
             a.TotalHours,
@@ -258,6 +270,9 @@ Summary AS
         DepartmentText,
         PositionText,
         SUM(WorkDay) AS TotalWorkDays,
+        SUM(PaidLeaveDays) AS TotalPaidLeaveDays,
+        SUM(UnpaidLeaveDays) AS TotalUnpaidLeaveDays,
+        SUM(WorkDay + PaidLeaveDays) AS TotalPayableDays,
         SUM(WorkHours) AS TotalWorkHours,
         SUM(WorkHoursPlus) AS TotalOvertimeHours,
         SUM(TotalHours) AS TotalHours,
@@ -277,6 +292,9 @@ SELECT
     DepartmentText,
     PositionText,
     TotalWorkDays,
+    TotalPaidLeaveDays,
+    TotalUnpaidLeaveDays,
+    TotalPayableDays,
     TotalWorkHours,
     TotalOvertimeHours,
     TotalHours,
@@ -381,6 +399,8 @@ SELECT
     att.CheckIn,
     att.CheckOut,
     ISNULL(att.WorkDay, 0) AS WorkDay,
+    ISNULL(att.PaidLeaveDays, 0) AS PaidLeaveDays,
+    ISNULL(att.UnpaidLeaveDays, 0) AS UnpaidLeaveDays,
     ISNULL(att.WorkHours, 0) AS WorkHours,
     ISNULL(att.WorkDayPlus, 0) AS WorkDayPlus,
     ISNULL(att.WorkHoursPlus, 0) AS WorkHoursPlus,
@@ -465,6 +485,8 @@ OUTER APPLY
         a.CheckIn,
         a.CheckOut,
         a.WorkDay,
+        a.PaidLeaveDays,
+        a.UnpaidLeaveDays,
         a.WorkHours,
         a.WorkDayPlus,
         a.WorkHoursPlus,
@@ -612,47 +634,15 @@ OPTION (MAXRECURSION 400);";
         public async Task<List<AttendanceDepartmentRuleModel>> GetDepartmentRulesAsync()
         {
             const string sql = @"
-SELECT
-    r.Id,
-    r.DepartmentCode,
-    md.Name AS DepartmentText,
-    r.WorkStartTime,
-    r.LunchStartTime,
-    r.LunchEndTime,
-    r.WorkEndTime,
-    CAST(r.IsActive AS bit) AS IsActive,
-    r.CreateAt,
-    r.CreatedBy,
-    r.UpdateAt,
-    r.UpdatedBy,
-    CAST(r.Deleted AS bit) AS Deleted,
-    CAST(
-        ROUND(
-            (
-                DATEDIFF(MINUTE, r.WorkStartTime, r.LunchStartTime)
-                + DATEDIFF(MINUTE, r.LunchEndTime, r.WorkEndTime)
-            ) / 60.0,
-            2
-        ) AS decimal(10,2)
-    ) AS ExpectedWorkHours
+SELECT r.*, CASE WHEN r.DepartmentCode = '*' THEN N'Ca chung (tất cả bộ phận)' ELSE md.Name END AS DepartmentText,
+    CAST(ROUND((DATEDIFF(MINUTE, r.WorkStartTime, r.LunchStartTime)
+        + DATEDIFF(MINUTE, r.LunchEndTime, r.WorkEndTime)) / 60.0, 2) AS decimal(10,2)) AS ExpectedWorkHours
 FROM AttendanceDepartmentRules r
-LEFT JOIN MasterData md
-    ON md.Code = r.DepartmentCode
-   AND md.TypeData = 5
-   AND ISNULL(md.Deleted, 0) = 0
+LEFT JOIN MasterData md ON md.Code = r.DepartmentCode AND md.TypeData = 5 AND ISNULL(md.Deleted, 0) = 0
 WHERE ISNULL(r.Deleted, 0) = 0
-ORDER BY ISNULL(md.Name, r.DepartmentCode), r.DepartmentCode;";
-
-            try
-            {
-                using var con = GetConnection();
-                var result = await con.QueryAsync<AttendanceDepartmentRuleModel>(sql);
-                return result.ToList();
-            }
-            catch
-            {
-                return new List<AttendanceDepartmentRuleModel>();
-            }
+ORDER BY r.DepartmentCode;";
+            using var con = GetConnection();
+            return (await con.QueryAsync<AttendanceDepartmentRuleModel>(sql)).ToList();
         }
 
         public async Task<bool> UpsertDepartmentRuleAsync(AttendanceDepartmentRuleModel rule, int userId)
@@ -744,6 +734,7 @@ WHERE Id = @Id
 SELECT
     Id,
     HolidayName,
+    IsPaid,
     CAST(FromDate AS date) AS FromDate,
     CAST(ToDate AS date) AS ToDate,
     CAST(IsActive AS bit) AS IsActive,
@@ -756,16 +747,36 @@ FROM AttendanceHolidays
 WHERE ISNULL(Deleted, 0) = 0
 ORDER BY FromDate DESC, ToDate DESC, HolidayName;";
 
-            try
-            {
-                using var con = GetConnection();
-                var result = await con.QueryAsync<AttendanceHolidayModel>(sql);
-                return result.ToList();
-            }
-            catch
-            {
-                return new List<AttendanceHolidayModel>();
-            }
+            using var con = GetConnection();
+            var result = await con.QueryAsync<AttendanceHolidayModel>(sql);
+            return result.ToList();
+        }
+
+        public async Task<List<AttendanceLeaveTypeRuleModel>> GetLeaveTypeRulesAsync()
+        {
+            const string sql = @"
+SELECT md.Code AS LeaveTypeCode, md.Name AS LeaveTypeName,
+    CAST(ISNULL(r.IsPaid, CASE WHEN md.Code = 'NP' THEN 1 ELSE 0 END) AS bit) AS IsPaid
+FROM MasterData md
+LEFT JOIN AttendanceLeaveTypeRules r ON r.LeaveTypeCode = md.Code
+WHERE md.TypeData = 30 AND ISNULL(md.Deleted, 0) = 0
+ORDER BY md.Name;";
+            using var con = GetConnection();
+            return (await con.QueryAsync<AttendanceLeaveTypeRuleModel>(sql)).ToList();
+        }
+
+        public async Task<bool> SaveLeaveTypeRuleAsync(string leaveTypeCode, bool isPaid, int userId)
+        {
+            const string sql = @"
+IF EXISTS (SELECT 1 FROM MasterData WHERE TypeData = 30 AND Code = @LeaveTypeCode AND ISNULL(Deleted, 0) = 0)
+BEGIN
+    UPDATE AttendanceLeaveTypeRules SET IsPaid = @IsPaid, UpdatedBy = @UserId, UpdateAt = GETDATE()
+    WHERE LeaveTypeCode = @LeaveTypeCode;
+    IF @@ROWCOUNT = 0
+        INSERT INTO AttendanceLeaveTypeRules (LeaveTypeCode, IsPaid, UpdatedBy, UpdateAt)
+        VALUES (@LeaveTypeCode, @IsPaid, @UserId, GETDATE());
+END";
+            return await ExecuteSQL(sql, new { LeaveTypeCode = leaveTypeCode, IsPaid = isPaid, UserId = userId }, CommandType.Text);
         }
 
         public async Task<bool> UpsertHolidayAsync(AttendanceHolidayModel holiday, int userId)
@@ -782,6 +793,7 @@ BEGIN
     SET HolidayName = @HolidayName,
         FromDate = @FromDate,
         ToDate = @ToDate,
+        IsPaid = @IsPaid,
         IsActive = @IsActive,
         UpdatedBy = @UserId,
         UpdateAt = GETDATE()
@@ -792,6 +804,7 @@ BEGIN
     INSERT INTO AttendanceHolidays
     (
         HolidayName,
+        IsPaid,
         FromDate,
         ToDate,
         IsActive,
@@ -804,6 +817,7 @@ BEGIN
     VALUES
     (
         @HolidayName,
+        @IsPaid,
         @FromDate,
         @ToDate,
         @IsActive,
@@ -821,6 +835,7 @@ END";
                 {
                     holiday.Id,
                     holiday.HolidayName,
+                    holiday.IsPaid,
                     FromDate = holiday.FromDate.Date,
                     ToDate = holiday.ToDate.Date,
                     holiday.IsActive,
@@ -849,6 +864,7 @@ WHERE Id = @Id
 SELECT
     Id,
     HolidayName,
+    IsPaid,
     CAST(FromDate AS date) AS FromDate,
     CAST(ToDate AS date) AS ToDate,
     CAST(IsActive AS bit) AS IsActive
@@ -857,23 +873,16 @@ WHERE ISNULL(Deleted, 0) = 0
   AND ISNULL(IsActive, 0) = 1
   AND CAST(FromDate AS date) <= @ToDate
   AND CAST(ToDate AS date) >= @FromDate
-ORDER BY FromDate, ToDate, HolidayName;";
+ORDER BY FromDate, Id;";
 
-            try
+            using var con = GetConnection();
+            var result = await con.QueryAsync<AttendanceHolidayModel>(sql, new
             {
-                using var con = GetConnection();
-                var result = await con.QueryAsync<AttendanceHolidayModel>(sql, new
-                {
-                    FromDate = fromDate.Date,
-                    ToDate = toDate.Date
-                });
+                FromDate = fromDate.Date,
+                ToDate = toDate.Date
+            });
 
-                return result.ToList();
-            }
-            catch
-            {
-                return new List<AttendanceHolidayModel>();
-            }
+            return result.ToList();
         }
 
         public async Task<List<AttendanceEvaluationRecord>> GetRecordsForEvaluationAsync(DateTime fromDate, DateTime toDate)
@@ -881,13 +890,16 @@ ORDER BY FromDate, ToDate, HolidayName;";
             const string sql = @"
 SELECT
     a.Id,
-    a.EmployeeId,
+    COALESCE(a.EmployeeId, emp.EmployeeId) AS EmployeeId,
     a.FingerprintCode,
     a.WorkDate,
     a.CheckIn,
     a.CheckOut,
     a.WorkDay,
+    a.PaidLeaveDays,
+    a.UnpaidLeaveDays,
     a.WorkHours,
+    a.WorkHoursPlus,
     a.TotalHours,
     a.LateMinutes,
     a.EarlyMinutes,
@@ -898,7 +910,7 @@ SELECT
 FROM AttendanceRecords a
 OUTER APPLY
 (
-    SELECT TOP 1 e.DepartmentCode
+    SELECT TOP 1 e.Id AS EmployeeId, e.DepartmentCode
     FROM Employees e
     WHERE ISNULL(e.Deleted, 0) = 0
       AND (
@@ -911,21 +923,14 @@ WHERE a.WorkDate >= @FromDate
   AND a.WorkDate <= @ToDate
 ORDER BY a.WorkDate, a.FingerprintCode;";
 
-            try
+            using var con = GetConnection();
+            var result = await con.QueryAsync<AttendanceEvaluationRecord>(sql, new
             {
-                using var con = GetConnection();
-                var result = await con.QueryAsync<AttendanceEvaluationRecord>(sql, new
-                {
-                    FromDate = fromDate.Date,
-                    ToDate = toDate.Date
-                });
+                FromDate = fromDate.Date,
+                ToDate = toDate.Date
+            });
 
-                return result.ToList();
-            }
-            catch
-            {
-                return new List<AttendanceEvaluationRecord>();
-            }
+            return result.ToList();
         }
 
         public async Task<List<AttendanceEvaluationEmployee>> GetEmployeesForEvaluationAsync(DateTime fromDate, DateTime toDate)
@@ -947,21 +952,14 @@ WHERE ISNULL(e.Deleted, 0) = 0
   AND (e.ResignationDate IS NULL OR CAST(e.ResignationDate AS date) >= @FromDate)
 ORDER BY e.DepartmentCode, e.FullName, e.Id;";
 
-            try
+            using var con = GetConnection();
+            var result = await con.QueryAsync<AttendanceEvaluationEmployee>(sql, new
             {
-                using var con = GetConnection();
-                var result = await con.QueryAsync<AttendanceEvaluationEmployee>(sql, new
-                {
-                    FromDate = fromDate.Date,
-                    ToDate = toDate.Date
-                });
+                FromDate = fromDate.Date,
+                ToDate = toDate.Date
+            });
 
-                return result.ToList();
-            }
-            catch
-            {
-                return new List<AttendanceEvaluationEmployee>();
-            }
+            return result.ToList();
         }
 
         public async Task<List<AttendanceApprovedLeave>> GetApprovedLeavesForEvaluationAsync(DateTime fromDate, DateTime toDate)
@@ -972,8 +970,11 @@ SELECT
     CAST(l.FromDate AS date) AS FromDate,
     CAST(l.ToDate AS date) AS ToDate,
     l.LeaveTypeCode,
-    md.Name AS LeaveTypeName
+    md.Name AS LeaveTypeName,
+    l.NumDays,
+    CAST(ISNULL(pay.IsPaid, CASE WHEN l.LeaveTypeCode = 'NP' THEN 1 ELSE 0 END) AS bit) AS IsPaid
 FROM LeaveRequests l
+LEFT JOIN AttendanceLeaveTypeRules pay ON pay.LeaveTypeCode = l.LeaveTypeCode
 LEFT JOIN MasterData md
     ON md.Code = l.LeaveTypeCode
    AND md.TypeData = 30
@@ -982,23 +983,16 @@ WHERE ISNULL(l.Deleted, 0) = 0
   AND l.Status IN (3, 4)
   AND CAST(l.FromDate AS date) <= @ToDate
   AND CAST(l.ToDate AS date) >= @FromDate
-ORDER BY l.EmployeeId, l.FromDate, l.Id;";
+ORDER BY l.Id;";
 
-            try
+            using var con = GetConnection();
+            var result = await con.QueryAsync<AttendanceApprovedLeave>(sql, new
             {
-                using var con = GetConnection();
-                var result = await con.QueryAsync<AttendanceApprovedLeave>(sql, new
-                {
-                    FromDate = fromDate.Date,
-                    ToDate = toDate.Date
-                });
+                FromDate = fromDate.Date,
+                ToDate = toDate.Date
+            });
 
-                return result.ToList();
-            }
-            catch
-            {
-                return new List<AttendanceApprovedLeave>();
-            }
+            return result.ToList();
         }
 
         public async Task<bool> UpdateEvaluationAsync(AttendanceEvaluationUpdate update, int userId)
@@ -1006,11 +1000,14 @@ ORDER BY l.EmployeeId, l.FromDate, l.Id;";
             const string sql = @"
 UPDATE AttendanceRecords
 SET WorkDay = @WorkDay,
+    PaidLeaveDays = @PaidLeaveDays,
+    UnpaidLeaveDays = @UnpaidLeaveDays,
     WorkHours = @WorkHours,
     TotalHours = @TotalHours,
     LateMinutes = @LateMinutes,
     EarlyMinutes = @EarlyMinutes,
     Symbol = @Symbol,
+    SymbolPlus = @SymbolPlus,
     ShiftName = COALESCE(@ShiftName, ShiftName),
     UpdatedBy = @UserId,
     UpdateAt = GETDATE()
@@ -1024,18 +1021,22 @@ WHERE Id = @Id
         AND AttendanceRecords.WorkDate >= l.RangeFrom
         AND AttendanceRecords.WorkDate <= l.RangeTo
   );";
-            return await ExecuteSQL(sql, new
+            using var con = GetConnection();
+            return await con.ExecuteAsync(sql, new
             {
                 update.Id,
                 update.WorkDay,
+                update.PaidLeaveDays,
+                update.UnpaidLeaveDays,
                 update.WorkHours,
                 update.TotalHours,
                 update.LateMinutes,
                 update.EarlyMinutes,
                 update.Symbol,
+                update.SymbolPlus,
                 update.ShiftName,
                 UserId = userId
-            }, CommandType.Text);
+            }, commandType: CommandType.Text) > 0;
         }
     }
 }

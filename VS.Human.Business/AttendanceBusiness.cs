@@ -210,6 +210,8 @@ namespace VS.Human.Business
                 return false;
             }
 
+            if (rule.Id <= 0)
+                rule.Id = (await GetDepartmentRulesAsync()).FirstOrDefault(item => string.Equals(item.DepartmentCode, rule.DepartmentCode, StringComparison.OrdinalIgnoreCase))?.Id ?? 0;
             return await _unitOfWork.AttendanceRep.UpsertDepartmentRuleAsync(rule, userId);
         }
 
@@ -226,6 +228,16 @@ namespace VS.Human.Business
         public async Task<List<AttendanceHolidayModel>> GetHolidaysAsync()
         {
             return await _unitOfWork.AttendanceRep.GetHolidaysAsync();
+        }
+
+        public Task<List<AttendanceLeaveTypeRuleModel>> GetLeaveTypeRulesAsync()
+            => _unitOfWork.AttendanceRep.GetLeaveTypeRulesAsync();
+
+        public async Task<bool> SaveLeaveTypeRuleAsync(string leaveTypeCode, bool isPaid, int userId)
+        {
+            var code = leaveTypeCode?.Trim() ?? string.Empty;
+            if (!(await GetLeaveTypeRulesAsync()).Any(item => string.Equals(item.LeaveTypeCode, code, StringComparison.OrdinalIgnoreCase))) return false;
+            return await _unitOfWork.AttendanceRep.SaveLeaveTypeRuleAsync(code, isPaid, userId);
         }
 
         public async Task<bool> SaveHolidayAsync(AttendanceHolidayModel holiday, int userId)
@@ -256,7 +268,16 @@ namespace VS.Human.Business
                 holiday.ToDate = holiday.ToDate.Date;
             }
 
-            return await _unitOfWork.AttendanceRep.UpsertHolidayAsync(holiday, userId);
+            var previous = (await GetHolidaysAsync()).FirstOrDefault(item => item.Id == holiday.Id);
+            var saved = await _unitOfWork.AttendanceRep.UpsertHolidayAsync(holiday, userId);
+            if (saved && (await GetDepartmentRulesAsync()).Any(item => item.IsActive && IsValidDepartmentRule(item)))
+            {
+                var from = previous != null && previous.FromDate < holiday.FromDate ? previous.FromDate : holiday.FromDate;
+                var to = previous != null && previous.ToDate > holiday.ToDate ? previous.ToDate : holiday.ToDate;
+                try { await EvaluateAttendanceRangeAsync(from, to, userId); }
+                catch (Exception ex) { throw new AttendanceConfigurationRecalculationException("Đã lưu ngày nghỉ nhưng chưa tính lại được công. Vui lòng chạy tính lại khoảng ngày bị ảnh hưởng.", ex); }
+            }
+            return saved;
         }
 
         public async Task<bool> DeleteHolidayAsync(int id, int userId)
@@ -266,11 +287,22 @@ namespace VS.Human.Business
                 return false;
             }
 
-            return await _unitOfWork.AttendanceRep.DeleteHolidayAsync(id, userId);
+            var previous = (await GetHolidaysAsync()).FirstOrDefault(item => item.Id == id);
+            var deleted = await _unitOfWork.AttendanceRep.DeleteHolidayAsync(id, userId);
+            if (deleted && previous != null && (await GetDepartmentRulesAsync()).Any(item => item.IsActive && IsValidDepartmentRule(item)))
+            {
+                try { await EvaluateAttendanceRangeAsync(previous.FromDate, previous.ToDate, userId); }
+                catch (Exception ex) { throw new AttendanceConfigurationRecalculationException("Đã xóa ngày nghỉ nhưng chưa tính lại được công. Vui lòng chạy tính lại khoảng ngày bị ảnh hưởng.", ex); }
+            }
+            return deleted;
         }
 
         public async Task<int> EvaluateAttendanceRangeAsync(DateTime fromDate, DateTime toDate, int userId)
+            => (await RecalculateAttendanceRangeAsync(fromDate, toDate, userId)).UpdatedCount;
+
+        public async Task<AttendanceEvaluationResult> RecalculateAttendanceRangeAsync(DateTime fromDate, DateTime toDate, int userId)
         {
+            var result = new AttendanceEvaluationResult();
             var (from, to) = NormalizeDateRange(fromDate, toDate);
             var rules = await _unitOfWork.AttendanceRep.GetDepartmentRulesAsync();
             var ruleMap = rules
@@ -282,8 +314,11 @@ namespace VS.Human.Business
 
             if (ruleMap.Count == 0)
             {
-                return 0;
+                throw new InvalidOperationException("Chưa có ca làm việc đang áp dụng. Vào Chấm công > Cấu hình chấm công để bật ca đã lưu hoặc tạo ca mới, sau đó tính lại công.");
             }
+
+            to = to > GetAttendanceToday() ? GetAttendanceToday() : to;
+            if (from > to) return result;
 
             await EnsureMissingAttendanceRecordsAsync(from, to, userId, ruleMap);
 
@@ -292,17 +327,22 @@ namespace VS.Human.Business
             var leaveMap = BuildApprovedLeaveMap(approvedLeaves);
             var holidays = await _unitOfWork.AttendanceRep.GetHolidaysForEvaluationAsync(from, to);
             var holidayMap = BuildHolidayMap(holidays);
-            var updatedCount = 0;
+            result.TotalRecords = records.Count;
 
             foreach (var record in records)
             {
-                if (string.IsNullOrWhiteSpace(record.DepartmentCode))
+                if (record.EmployeeId.GetValueOrDefault() <= 0)
                 {
+                    result.UnmappedEmployeeCount++;
                     continue;
                 }
-
-                if (!ruleMap.TryGetValue(record.DepartmentCode.Trim(), out var rule))
+                if (!ruleMap.TryGetValue(record.DepartmentCode?.Trim() ?? string.Empty, out var rule)
+                    && !ruleMap.TryGetValue("*", out rule))
                 {
+                    result.MissingRuleCount++;
+                    var department = !string.IsNullOrWhiteSpace(record.DepartmentText) ? record.DepartmentText
+                        : !string.IsNullOrWhiteSpace(record.DepartmentCode) ? record.DepartmentCode : "Chưa phân bộ phận";
+                    if (!result.MissingDepartments.Contains(department)) result.MissingDepartments.Add(department);
                     continue;
                 }
 
@@ -312,11 +352,12 @@ namespace VS.Human.Business
                 var updated = await _unitOfWork.AttendanceRep.UpdateEvaluationAsync(update, userId);
                 if (updated)
                 {
-                    updatedCount++;
+                    result.UpdatedCount++;
                 }
+                else result.LockedCount++;
             }
 
-            return updatedCount;
+            return result;
         }
 
         public async Task<AttendanceImportResult> ImportAsync(IFormFile file, int userId)
@@ -516,8 +557,9 @@ namespace VS.Human.Business
 
             if (fromDate == DateTime.MinValue || toDate == DateTime.MinValue)
             {
-                fromDate = DateTime.Today.AddDays(-7);
-                toDate = DateTime.Today;
+                var today = GetAttendanceToday();
+                fromDate = today.AddDays(-7);
+                toDate = today;
             }
 
             if (fromDate > toDate)
@@ -667,7 +709,10 @@ namespace VS.Human.Business
                 }
             }
 
-            if (evaluateAttendance && result.TotalSuccess > 0)
+            // Re-evaluate even when the source returns no new punch.  This is
+            // important for missing-punch/absence rows and for a leave or
+            // holiday that was approved after the last device sync.
+            if (evaluateAttendance)
             {
                 await EvaluateAttendanceRangeAsync(fromDate.Date, toDate.Date, userId);
             }
@@ -687,8 +732,9 @@ namespace VS.Human.Business
 
             if (fromDate == DateTime.MinValue || toDate == DateTime.MinValue)
             {
-                fromDate = DateTime.Today.AddDays(-7);
-                toDate = DateTime.Today;
+                var today = GetAttendanceToday();
+                fromDate = today.AddDays(-7);
+                toDate = today;
             }
 
             if (fromDate > toDate)
@@ -843,7 +889,7 @@ ORDER BY RecordTime;", connection))
                 }
             }
 
-            if (evaluateAttendance && result.TotalSuccess > 0)
+            if (evaluateAttendance)
             {
                 await EvaluateAttendanceRangeAsync(fromDate.Date, toDate.Date, userId);
             }
@@ -863,8 +909,9 @@ ORDER BY RecordTime;", connection))
 
             if (fromDate == DateTime.MinValue || toDate == DateTime.MinValue)
             {
-                fromDate = DateTime.Today.AddDays(-7);
-                toDate = DateTime.Today;
+                var today = GetAttendanceToday();
+                fromDate = today.AddDays(-7);
+                toDate = today;
             }
 
             if (fromDate > toDate)
@@ -926,7 +973,7 @@ ORDER BY RecordTime;", connection))
 
             await SaveAggregatesAsync(aggregates, result, GetDirectDeviceSourceName(options), userId);
 
-            if (evaluateAttendance && result.TotalSuccess > 0)
+            if (evaluateAttendance)
             {
                 await EvaluateAttendanceRangeAsync(fromDate.Date, toDate.Date, userId);
             }
@@ -1999,7 +2046,6 @@ ORDER BY RecordTime;", connection))
         {
             var checkIn = aggregate.FirstTime;
             var checkOut = aggregate.LastTime;
-            var workHours = CalculateWorkHours(aggregate);
 
             var record = new AttendanceRecord
             {
@@ -2009,9 +2055,12 @@ ORDER BY RecordTime;", connection))
                 DayName = GetDayName(aggregate.WorkDate),
                 CheckIn = checkIn,
                 CheckOut = checkOut,
-                WorkDay = aggregate.PunchCount > 0 ? 1 : 0,
-                WorkHours = workHours,
-                TotalHours = workHours,
+                // A punch only proves that the employee was present.  It does
+                // not prove a full day: the department rule evaluator must
+                // decide 0 / 0.5 / 1 after applying the lunch break.
+                WorkDay = null,
+                WorkHours = null,
+                TotalHours = null,
                 SourceFile = string.IsNullOrWhiteSpace(sourcePath) ? null : Path.GetFileName(sourcePath)
             };
 
@@ -2315,7 +2364,7 @@ WHERE DeviceIp = @DeviceIp
         {
             if (!fromDate.HasValue || !toDate.HasValue || fromDate.Value == DateTime.MinValue || toDate.Value == DateTime.MinValue)
             {
-                var now = DateTime.Today;
+                var now = GetAttendanceToday();
                 var from = new DateTime(now.Year, now.Month, 1);
                 var to = from.AddMonths(1).AddDays(-1);
                 return (from, to);
@@ -2361,8 +2410,8 @@ WHERE DeviceIp = @DeviceIp
                     continue;
                 }
 
-                var departmentCode = employee.DepartmentCode?.Trim();
-                if (string.IsNullOrWhiteSpace(departmentCode) || !ruleMap.ContainsKey(departmentCode))
+                var departmentCode = employee.DepartmentCode?.Trim() ?? string.Empty;
+                if (!ruleMap.ContainsKey(departmentCode) && !ruleMap.ContainsKey("*"))
                 {
                     continue;
                 }
@@ -2427,9 +2476,30 @@ WHERE DeviceIp = @DeviceIp
                     (from, to) = (to, from);
                 }
 
+                var workDates = new List<DateTime>();
                 for (var workDate = from; workDate <= to; workDate = workDate.AddDays(1))
                 {
-                    result[BuildEmployeeDateKey(leave.EmployeeId, workDate)] = leave;
+                    if (!IsScheduledOffDate(workDate)) workDates.Add(workDate);
+                }
+
+                // The request stores a total number of days, not AM/PM slots.
+                // Allocate chronologically, preserving a fractional final day.
+                var remainingDays = Math.Max(0m, leave.NumDays ?? workDates.Count);
+                foreach (var workDate in workDates)
+                {
+                    if (remainingDays <= 0m) break;
+                    var fraction = Math.Min(1m, remainingDays);
+                    result[BuildEmployeeDateKey(leave.EmployeeId, workDate)] = new AttendanceApprovedLeave
+                    {
+                        EmployeeId = leave.EmployeeId,
+                        FromDate = leave.FromDate,
+                        ToDate = leave.ToDate,
+                        LeaveTypeCode = leave.LeaveTypeCode,
+                        LeaveTypeName = leave.LeaveTypeName,
+                        IsPaid = leave.IsPaid,
+                        DayFraction = fraction
+                    };
+                    remainingDays -= fraction;
                 }
             }
 
@@ -2634,6 +2704,8 @@ WHERE DeviceIp = @DeviceIp
                 && rule.LunchStartTime.HasValue
                 && rule.LunchEndTime.HasValue
                 && rule.WorkEndTime.HasValue
+                && rule.WorkStartTime.Value >= TimeSpan.Zero
+                && rule.WorkEndTime.Value < TimeSpan.FromDays(1)
                 && rule.WorkStartTime.Value < rule.LunchStartTime.Value
                 && rule.LunchStartTime.Value <= rule.LunchEndTime.Value
                 && rule.LunchEndTime.Value < rule.WorkEndTime.Value;
@@ -2666,12 +2738,14 @@ WHERE DeviceIp = @DeviceIp
             var lunchEndMinutes = (int)Math.Round(rule.LunchEndTime.Value.TotalMinutes);
             var workEndMinutes = (int)Math.Round(rule.WorkEndTime.Value.TotalMinutes);
 
-            var morningWorkedMinutes = CalculateOverlapMinutes(
+            var hasPunchPair = record.CheckIn.HasValue && record.CheckOut.HasValue
+                && record.CheckOut.Value > record.CheckIn.Value;
+            var morningWorkedMinutes = !hasPunchPair ? 0 : CalculateOverlapMinutes(
                 checkInMinutes,
                 checkOutMinutes,
                 workStartMinutes,
                 lunchStartMinutes);
-            var afternoonWorkedMinutes = CalculateOverlapMinutes(
+            var afternoonWorkedMinutes = !hasPunchPair ? 0 : CalculateOverlapMinutes(
                 checkInMinutes,
                 checkOutMinutes,
                 lunchEndMinutes,
@@ -2715,10 +2789,25 @@ WHERE DeviceIp = @DeviceIp
                 earlyMinutes = 0;
             }
 
-            var existingSymbol = record.Symbol?.Trim();
+            var isScheduledWorkDay = !IsScheduledOffDate(record.WorkDate);
+            var leaveDays = isScheduledWorkDay
+                ? Math.Min(1m - workDay, holiday != null ? 1m : approvedLeave?.DayFraction ?? 0m)
+                : 0m;
+            var isPaidLeave = holiday?.IsPaid ?? approvedLeave?.IsPaid ?? false;
+            var symbolPlus = holiday != null ? "HOLIDAY"
+                : approvedLeave != null ? approvedLeave.LeaveTypeCode
+                : IsScheduledOffDate(record.WorkDate) ? (record.WorkDate.DayOfWeek == DayOfWeek.Sunday ? "SUNDAY_OFF" : "SATURDAY_OFF")
+                : workDay == 0m ? "ABSENT_UNEXCUSED" : string.Empty;
+            if (workDay == 0m && holiday == null && approvedLeave == null
+                && (record.CheckIn.HasValue || record.CheckOut.HasValue))
+                symbolPlus = hasPunchPair ? "INSUFFICIENT_HOURS" : "MISSING_PUNCH";
+            // Derive status from current approvals and holidays; never retain a
+            // cancelled leave or deleted holiday from the previous evaluation.
             string? symbol = workDay switch
             {
-                0m => ResolveZeroWorkdaySymbol(record.WorkDate, existingSymbol, record.SymbolPlus, approvedLeave, holiday),
+                0m => symbolPlus == "MISSING_PUNCH" ? "Thiếu lượt quẹt"
+                    : symbolPlus == "INSUFFICIENT_HOURS" ? "Chưa đủ công"
+                    : ResolveZeroWorkdaySymbol(record.WorkDate, null, symbolPlus, approvedLeave, holiday),
                 0.5m => "1/2 công",
                 _ => string.Empty
             };
@@ -2727,11 +2816,14 @@ WHERE DeviceIp = @DeviceIp
             {
                 Id = record.Id,
                 WorkDay = workDay,
+                PaidLeaveDays = isPaidLeave ? leaveDays : 0m,
+                UnpaidLeaveDays = isPaidLeave ? 0m : leaveDays,
                 WorkHours = workHours,
-                TotalHours = workHours,
+                TotalHours = workHours + (record.WorkHoursPlus ?? 0m),
                 LateMinutes = lateMinutes,
                 EarlyMinutes = earlyMinutes,
                 Symbol = symbol,
+                SymbolPlus = symbolPlus,
                 ShiftName = rule.DepartmentText
             };
         }
@@ -2760,34 +2852,49 @@ WHERE DeviceIp = @DeviceIp
                 return GetScheduledOffLabel(workDate);
             }
 
-            return NormalizeZeroWorkdaySymbol(symbol, symbolPlus);
+            return NormalizeZeroWorkdaySymbol(workDate, symbol, symbolPlus);
         }
 
-        private static string NormalizeZeroWorkdaySymbol(string? symbol, string? symbolPlus)
+        private static string NormalizeZeroWorkdaySymbol(DateTime workDate, string? symbol, string? symbolPlus)
         {
+            var normalizedPlus = symbolPlus?.Trim().ToUpperInvariant() ?? string.Empty;
+            if (normalizedPlus == "HOLIDAY")
+            {
+                return "Nghỉ lễ";
+            }
+
+            if (normalizedPlus == "NKL")
+            {
+                return "Nghỉ không lương";
+            }
+
+            if (normalizedPlus == "ABSENT_UNEXCUSED")
+            {
+                return "Nghỉ không phép";
+            }
+
+            if (normalizedPlus is "NP" or "NB" or "NVR" or "NTS")
+            {
+                return "Nghỉ phép";
+            }
+
             if (string.IsNullOrWhiteSpace(symbol))
             {
                 return "Nghỉ không phép";
             }
 
-            var normalizedPlus = symbolPlus?.Trim().ToUpperInvariant() ?? string.Empty;
-            if (normalizedPlus == "HOLIDAY"
-                || normalizedPlus == "ABSENT_UNEXCUSED"
-                || normalizedPlus == "NP"
-                || normalizedPlus == "NB"
-                || normalizedPlus == "NVR"
-                || normalizedPlus == "NTS"
-                || normalizedPlus == "NKL")
+            var normalized = RemoveVietnameseSigns(symbol).Trim().ToLowerInvariant();
+            if (normalized is "t7" or "thu 7" or "thu bay" or "saturday" or "cn" or "chu nhat" or "sunday" or "off")
             {
-                return "Nghỉ không phép";
+                return GetScheduledOffLabel(workDate);
             }
 
-            var normalized = RemoveVietnameseSigns(symbol).Trim().ToLowerInvariant();
             return normalized switch
             {
                 "vang" => "Nghỉ không phép",
                 "vang mat" => "Nghỉ không phép",
                 "nghi khong phep" => "Nghỉ không phép",
+                "nghi khong luong" => "Nghỉ không lương",
                 _ => symbol.Trim()
             };
         }

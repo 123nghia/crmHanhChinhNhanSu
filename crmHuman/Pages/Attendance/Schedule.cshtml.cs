@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -13,22 +14,32 @@ namespace crmHuman.Pages.Attendance
     public class ScheduleModel : BaseModel2
     {
         private const int DepartmentMasterType = 5;
+        private static DateTime AttendanceToday => DateTime.UtcNow.AddHours(7).Date;
         private readonly IAttendanceBusiness _attendanceBusiness;
         private readonly ImasterDataBussiness _masterDataBusiness;
+        private readonly ILogger<ScheduleModel> _logger;
 
         public ScheduleModel(
             IAttendanceBusiness attendanceBusiness,
-            ImasterDataBussiness masterDataBusiness)
+            ImasterDataBussiness masterDataBusiness,
+            ILogger<ScheduleModel> logger)
         {
             _attendanceBusiness = attendanceBusiness;
             _masterDataBusiness = masterDataBusiness;
+            _logger = logger;
             KeyPage = "Attendance";
-            TitlePage = "Ca kíp / lịch làm việc";
+            TitlePage = "Cấu hình chấm công";
         }
 
         public List<MasterDataModel> Departments { get; private set; } = new List<MasterDataModel>();
         public List<AttendanceDepartmentRuleModel> DepartmentRules { get; private set; } = new List<AttendanceDepartmentRuleModel>();
         public List<AttendanceHolidayModel> Holidays { get; private set; } = new List<AttendanceHolidayModel>();
+        public List<AttendanceLeaveTypeRuleModel> LeaveTypeRules { get; private set; } = new();
+
+        [BindProperty]
+        public DateTime EvaluationFrom { get; set; } = new DateTime(AttendanceToday.Year, AttendanceToday.Month, 1);
+        [BindProperty]
+        public DateTime EvaluationTo { get; set; } = AttendanceToday;
 
         [BindProperty]
         public AttendanceDepartmentRuleModel RuleForm { get; set; } = new AttendanceDepartmentRuleModel
@@ -39,8 +50,8 @@ namespace crmHuman.Pages.Attendance
         [BindProperty]
         public AttendanceHolidayModel HolidayForm { get; set; } = new AttendanceHolidayModel
         {
-            FromDate = DateTime.Today,
-            ToDate = DateTime.Today,
+            FromDate = AttendanceToday,
+            ToDate = AttendanceToday,
             IsActive = true
         };
 
@@ -103,6 +114,11 @@ namespace crmHuman.Pages.Attendance
             }
 
             NormalizeRuleForm();
+            if (HasFormErrors("RuleForm"))
+            {
+                TempData["ErrorMessage"] = "Dữ liệu ca làm việc không hợp lệ.";
+                return RedirectToPage();
+            }
             var validationError = ValidateRuleForm();
             if (!string.IsNullOrWhiteSpace(validationError))
             {
@@ -117,8 +133,8 @@ namespace crmHuman.Pages.Attendance
                 return RedirectToPage(new { editId = RuleForm.Id });
             }
 
-            await RecalculateCurrentMonthAsync();
-            TempData["SuccessMessage"] = "Đã lưu cấu hình giờ làm việc theo bộ phận.";
+            if (!await TryRecalculateSavedConfigurationAsync()) return RedirectToPage();
+            TempData["SuccessMessage"] = "Đã lưu ca và tính lại tháng hiện tại. Chọn khoảng ngày để tính lại các tháng cũ.";
             return RedirectToPage();
         }
 
@@ -143,8 +159,35 @@ namespace crmHuman.Pages.Attendance
                 return RedirectToPage();
             }
 
-            await RecalculateCurrentMonthAsync();
             TempData["SuccessMessage"] = "Đã xóa cấu hình giờ làm việc.";
+            return RedirectToPage();
+        }
+
+        public async Task<IActionResult> OnPostSetRuleStatusAsync(int id, bool? isActive)
+        {
+            if (!HttpContext.User.Identity.IsAuthenticated) return Redirect("/Login");
+            GetInfoUser();
+            if (!CanManage()) return Forbid();
+            if (id <= 0 || !isActive.HasValue || HasFormErrors(nameof(id)) || HasFormErrors(nameof(isActive)))
+                return BadRequest();
+
+            var rule = (await _attendanceBusiness.GetDepartmentRulesAsync()).FirstOrDefault(item => item.Id == id);
+            if (rule == null) return NotFound();
+            rule.IsActive = isActive.Value;
+            if (!await _attendanceBusiness.SaveDepartmentRuleAsync(rule, UserData.UserId))
+            {
+                TempData["ErrorMessage"] = "Không thể thay đổi trạng thái ca làm việc.";
+                return RedirectToPage();
+            }
+            if (!(await _attendanceBusiness.GetDepartmentRulesAsync()).Any(item => item.IsActive))
+            {
+                TempData["SuccessMessage"] = "Đã tắt ca. Hiện chưa có ca đang áp dụng để tính công.";
+                return RedirectToPage();
+            }
+            if (!await TryRecalculateSavedConfigurationAsync()) return RedirectToPage();
+            TempData["SuccessMessage"] = isActive.Value
+                ? "Đã bật ca và tính lại tháng hiện tại. Chọn Tính lại công để xử lý các tháng cũ."
+                : "Đã tắt ca và tính lại tháng hiện tại cho các bộ phận còn ca áp dụng.";
             return RedirectToPage();
         }
 
@@ -158,11 +201,16 @@ namespace crmHuman.Pages.Attendance
             GetInfoUser();
             if (!CanManage())
             {
-                TempData["ErrorMessage"] = "Báº¡n khÃ´ng cÃ³ quyá»n cáº­p nháº­t ngÃ y nghá»‰ lá»….";
+                TempData["ErrorMessage"] = "Bạn không có quyền cập nhật ngày nghỉ.";
                 return RedirectToPage();
             }
 
             NormalizeHolidayForm();
+            if (HasFormErrors("HolidayForm"))
+            {
+                TempData["ErrorMessage"] = "Dữ liệu ngày nghỉ không hợp lệ.";
+                return RedirectToPage();
+            }
             var validationError = ValidateHolidayForm();
             if (!string.IsNullOrWhiteSpace(validationError))
             {
@@ -170,15 +218,21 @@ namespace crmHuman.Pages.Attendance
                 return RedirectToPage(new { editHolidayId = HolidayForm.Id });
             }
 
-            var saved = await _attendanceBusiness.SaveHolidayAsync(HolidayForm, UserData.UserId);
+            bool saved;
+            try { saved = await _attendanceBusiness.SaveHolidayAsync(HolidayForm, UserData.UserId); }
+            catch (AttendanceConfigurationRecalculationException ex)
+            {
+                _logger.LogError(ex, "Holiday saved but attendance recalculation failed");
+                TempData["ErrorMessage"] = ex.Message;
+                return RedirectToPage();
+            }
             if (!saved)
             {
-                TempData["ErrorMessage"] = "KhÃ´ng thá»ƒ lÆ°u ngÃ y nghá»‰ lá»….";
+                TempData["ErrorMessage"] = "Không thể lưu ngày nghỉ.";
                 return RedirectToPage(new { editHolidayId = HolidayForm.Id });
             }
 
-            await RecalculateCurrentMonthAsync();
-            TempData["SuccessMessage"] = "ÄÃ£ lÆ°u ngÃ y nghá»‰ lá»… vÃ  cáº­p nháº­t cháº¥m cÃ´ng.";
+            TempData["SuccessMessage"] = "Đã lưu ngày nghỉ. Chấm công được cập nhật cho các bộ phận có ca đang áp dụng.";
             return RedirectToPage();
         }
 
@@ -192,19 +246,25 @@ namespace crmHuman.Pages.Attendance
             GetInfoUser();
             if (!CanManage())
             {
-                TempData["ErrorMessage"] = "Báº¡n khÃ´ng cÃ³ quyá»n xÃ³a ngÃ y nghá»‰ lá»….";
+                TempData["ErrorMessage"] = "Bạn không có quyền xóa ngày nghỉ.";
                 return RedirectToPage();
             }
 
-            var deleted = await _attendanceBusiness.DeleteHolidayAsync(id, UserData.UserId);
+            bool deleted;
+            try { deleted = await _attendanceBusiness.DeleteHolidayAsync(id, UserData.UserId); }
+            catch (AttendanceConfigurationRecalculationException ex)
+            {
+                _logger.LogError(ex, "Holiday deleted but attendance recalculation failed");
+                TempData["ErrorMessage"] = ex.Message;
+                return RedirectToPage();
+            }
             if (!deleted)
             {
-                TempData["ErrorMessage"] = "KhÃ´ng thá»ƒ xÃ³a ngÃ y nghá»‰ lá»….";
+                TempData["ErrorMessage"] = "Không thể xóa ngày nghỉ.";
                 return RedirectToPage();
             }
 
-            await RecalculateCurrentMonthAsync();
-            TempData["SuccessMessage"] = "ÄÃ£ xÃ³a ngÃ y nghá»‰ lá»….";
+            TempData["SuccessMessage"] = "Đã xóa ngày nghỉ.";
             return RedirectToPage();
         }
 
@@ -222,8 +282,43 @@ namespace crmHuman.Pages.Attendance
                 return RedirectToPage();
             }
 
-            var updated = await RecalculateCurrentMonthAsync();
-            TempData["SuccessMessage"] = $"Đã chạy đánh giá lại chấm công. Số dòng cập nhật: {updated}.";
+            if (HasFormErrors("EvaluationFrom") || HasFormErrors("EvaluationTo")
+                || EvaluationFrom == DateTime.MinValue || EvaluationTo == DateTime.MinValue
+                || EvaluationFrom > EvaluationTo || (EvaluationTo - EvaluationFrom).TotalDays > 366)
+            {
+                TempData["ErrorMessage"] = "Chọn khoảng tính công hợp lệ, tối đa 366 ngày.";
+                return RedirectToPage();
+            }
+            try
+            {
+                _logger.LogInformation("Manual attendance recalculation requested by {UserId} for {From:yyyy-MM-dd} -> {To:yyyy-MM-dd}", UserData.UserId, EvaluationFrom, EvaluationTo);
+                var result = await _attendanceBusiness.RecalculateAttendanceRangeAsync(EvaluationFrom, EvaluationTo, UserData.UserId);
+                TempData[result.UpdatedCount == 0 || result.HasWarnings ? "WarningMessage" : "SuccessMessage"]
+                    = $"Kết quả từ {EvaluationFrom:dd/MM/yyyy} đến {EvaluationTo:dd/MM/yyyy}: " + result.Message;
+                _logger.LogInformation("Manual attendance recalculation finished: {Updated}/{Total}, locked={Locked}, missingRule={MissingRule}, unmapped={Unmapped}", result.UpdatedCount, result.TotalRecords, result.LockedCount, result.MissingRuleCount, result.UnmappedEmployeeCount);
+            }
+            catch (InvalidOperationException ex) { TempData["ErrorMessage"] = ex.Message; }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Manual attendance recalculation failed");
+                TempData["ErrorMessage"] = "Tính lại công chưa hoàn tất. Vui lòng thử lại hoặc kiểm tra nhật ký lỗi.";
+            }
+            return RedirectToPage();
+        }
+
+        public async Task<IActionResult> OnPostSaveLeaveTypeRuleAsync(string leaveTypeCode, bool isPaid)
+        {
+            if (!HttpContext.User.Identity.IsAuthenticated) return Redirect("/Login");
+            GetInfoUser();
+            if (!CanManage()) return Forbid();
+            if (HasFormErrors("leaveTypeCode") || HasFormErrors("isPaid")) return BadRequest();
+            var saved = await _attendanceBusiness.SaveLeaveTypeRuleAsync(leaveTypeCode, isPaid, UserData.UserId);
+            if (saved)
+            {
+                if (!await TryRecalculateSavedConfigurationAsync()) return RedirectToPage();
+                TempData["SuccessMessage"] = "Đã lưu chế độ hưởng lương và tính lại tháng hiện tại. Chọn khoảng ngày để tính lại các tháng cũ.";
+            }
+            else TempData["ErrorMessage"] = "Không thể lưu chế độ hưởng lương.";
             return RedirectToPage();
         }
 
@@ -250,6 +345,7 @@ namespace crmHuman.Pages.Attendance
                 .ThenByDescending(item => item.ToDate)
                 .ThenBy(item => item.HolidayName)
                 .ToList();
+            LeaveTypeRules = await _attendanceBusiness.GetLeaveTypeRulesAsync();
         }
 
         private bool CanManage()
@@ -259,6 +355,11 @@ namespace crmHuman.Pages.Attendance
                 || string.Equals(UserData?.RoleCode, "1", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(UserData?.RoleCode, "8", StringComparison.OrdinalIgnoreCase);
         }
+
+        private bool HasFormErrors(string prefix) => ModelState.Any(item =>
+            (item.Key.Equals(prefix, StringComparison.OrdinalIgnoreCase)
+                || item.Key.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase))
+            && item.Value.Errors.Count > 0);
 
         private void NormalizeRuleForm()
         {
@@ -301,17 +402,17 @@ namespace crmHuman.Pages.Attendance
         {
             if (string.IsNullOrWhiteSpace(HolidayForm.HolidayName))
             {
-                return "Vui lÃ²ng nháº­p tÃªn ngÃ y nghá»‰ lá»….";
+                return "Vui lòng nhập tên ngày nghỉ.";
             }
 
             if (HolidayForm.FromDate == DateTime.MinValue || HolidayForm.ToDate == DateTime.MinValue)
             {
-                return "Vui lÃ²ng chá»n tá»« ngÃ y vÃ  Ä‘áº¿n ngÃ y.";
+                return "Vui lòng chọn từ ngày và đến ngày.";
             }
 
             if (HolidayForm.FromDate.Date > HolidayForm.ToDate.Date)
             {
-                return "Khoáº£ng ngÃ y nghá»‰ lá»… khÃ´ng há»£p lá»‡.";
+                return "Khoảng ngày nghỉ không hợp lệ.";
             }
 
             return string.Empty;
@@ -319,8 +420,24 @@ namespace crmHuman.Pages.Attendance
 
         private async Task<int> RecalculateCurrentMonthAsync()
         {
-            var fromDate = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
-            return await _attendanceBusiness.EvaluateAttendanceRangeAsync(fromDate, DateTime.Today, UserData.UserId);
+            var fromDate = new DateTime(AttendanceToday.Year, AttendanceToday.Month, 1);
+            return await _attendanceBusiness.EvaluateAttendanceRangeAsync(fromDate, AttendanceToday, UserData.UserId);
+        }
+
+        private async Task<bool> TryRecalculateSavedConfigurationAsync()
+        {
+            if (!(await _attendanceBusiness.GetDepartmentRulesAsync()).Any(item => item.IsActive))
+            {
+                TempData["WarningMessage"] = "Đã lưu cấu hình. Hiện chưa có ca đang áp dụng nên chưa tính lại công; admin cần bật ca trước.";
+                return false;
+            }
+            try { await RecalculateCurrentMonthAsync(); return true; }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Configuration saved but attendance recalculation failed");
+                TempData["ErrorMessage"] = "Đã lưu cấu hình nhưng chưa tính lại được công. Vui lòng chạy tính lại khoảng ngày cần xem.";
+                return false;
+            }
         }
 
         private static AttendanceDepartmentRuleModel CloneRule(AttendanceDepartmentRuleModel source)
@@ -347,6 +464,7 @@ namespace crmHuman.Pages.Attendance
                 HolidayName = source.HolidayName,
                 FromDate = source.FromDate,
                 ToDate = source.ToDate,
+                IsPaid = source.IsPaid,
                 IsActive = source.IsActive
             };
         }

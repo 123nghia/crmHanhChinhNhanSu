@@ -389,9 +389,16 @@
             }
 
             <div class="row g-3 mt-3" id="attendanceSummaryCards">
+                @if (!string.IsNullOrWhiteSpace(Model.ConfigurationWarning))
+                {
+                    <div class="col-12"><div class="alert alert-warning mb-0">@Model.ConfigurationWarning <a href="/Attendance/Schedule">Cấu hình ca và tính lại công</a></div></div>
+                }
+                <div class="col-md-4"><div class="attendance-summary-card"><div class="label">Công hưởng lương</div><div class="value" id="summaryPayableDays">@((summary?.TotalPayableDays ?? 0).ToString("0.##"))</div></div></div>
+                <div class="col-md-4"><div class="attendance-summary-card"><div class="label">Nghỉ hưởng lương</div><div class="value" id="summaryPaidLeaveDays">@((summary?.TotalPaidLeaveDays ?? 0).ToString("0.##"))</div></div></div>
+                <div class="col-md-4"><div class="attendance-summary-card"><div class="label">Nghỉ không hưởng lương</div><div class="value" id="summaryUnpaidLeaveDays">@((summary?.TotalUnpaidLeaveDays ?? 0).ToString("0.##"))</div></div></div>
                 <div class="col-md-3">
                     <div class="attendance-summary-card">
-                        <div class="label">Tổng công</div>
+                        <div class="label">Công đi làm</div>
                         <div class="value" id="summaryWorkDays">@((summary?.TotalWorkDays ?? 0).ToString("0.##"))</div>
                     </div>
                 </div>
@@ -468,6 +475,9 @@
                                 data-fingerprint="@item.FingerprintCode"
                                 data-full-name="@item.FullName"
                                 data-work-days="@item.TotalWorkDays"
+                                data-payable-days="@item.TotalPayableDays.ToString(global::System.Globalization.CultureInfo.InvariantCulture)"
+                                data-paid-leave-days="@item.TotalPaidLeaveDays.ToString(global::System.Globalization.CultureInfo.InvariantCulture)"
+                                data-unpaid-leave-days="@item.TotalUnpaidLeaveDays.ToString(global::System.Globalization.CultureInfo.InvariantCulture)"
                                 data-off-count="@item.OffCount"
                                 data-late-count="@item.LateCount"
                                 data-early-count="@item.EarlyCount"
@@ -493,6 +503,10 @@
                                         <div class="table-metric-card">
                                             <strong>@((item.TotalWorkDays ?? 0).ToString("0.##"))</strong>
                                             <span>Công</span>
+                                        </div>
+                                        <div class="table-metric-card">
+                                            <strong>@item.TotalPayableDays.ToString("0.##")</strong>
+                                            <span>Công hưởng lương</span>
                                         </div>
                                         <div class="table-metric-card">
                                             <strong>@((item.TotalWorkHours ?? 0).ToString("0.##"))</strong>
@@ -521,6 +535,8 @@
                                             </div>
                                         </div>
                                         <div class="table-stack-meta">
+                                            <span class="table-info-chip is-success">Nghỉ hưởng lương @item.TotalPaidLeaveDays.ToString("0.##")</span>
+                                            <span class="table-info-chip">Nghỉ không lương @item.TotalUnpaidLeaveDays.ToString("0.##")</span>
                                             <span class="table-info-chip is-warning">Trễ @((item.LateMinutes ?? 0).ToString()) phút</span>
                                             <span class="table-info-chip">Sớm @((item.EarlyMinutes ?? 0).ToString()) phút</span>
                                         </div>

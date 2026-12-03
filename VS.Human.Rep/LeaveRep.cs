@@ -16,18 +16,6 @@ namespace VS.Human.Rep
         {
         }
 
-        private static int? ResolveApprovalStatus(string? roleCode)
-        {
-            return roleCode switch
-            {
-                "3" => 0,
-                "9" => 1,
-                "8" => 2,
-                "1" => null,
-                _ => -999
-            };
-        }
-
         public async Task<BaseList> GetAll(int? employeeId, int? status, DateTime? fromDate, DateTime? toDate, int page, int limit, int? userId = null)
         {
             var p = new DynamicParameters();
@@ -98,17 +86,12 @@ namespace VS.Human.Rep
 
         public async Task<dynamic> GetLeaveSummary(int? employeeId, string roleCode)
         {
-            var pendingStatus = ResolveApprovalStatus(roleCode);
-            var pendingApproval = 0;
-
-            if (employeeId.HasValue && employeeId.Value > 0 && pendingStatus != -999)
-            {
-                var pendingList = await GetAll(null, pendingStatus, null, null, 1, 1, employeeId);
-                pendingApproval = pendingList?.Total ?? 0;
-            }
-
+            roleCode = WorkflowTimelineRep.NormalizeRoleCode(roleCode);
             using (var con = GetConnection())
             {
+                var pendingApproval = employeeId.GetValueOrDefault() > 0
+                    ? (await WorkflowTimelineRep.GetPendingTasksAsync(con, employeeId!.Value, roleCode)).Count
+                    : 0;
                 var isCompanyWide = roleCode == "1" || roleCode == "8" || roleCode == "9";
                 var isTeamScope = roleCode == "3";
                 var isSelfScope = !isCompanyWide && !isTeamScope;

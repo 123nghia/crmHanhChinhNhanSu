@@ -49,6 +49,7 @@ namespace crmHuman.Pages.Attendance
         public bool IsTcRole { get; set; }
         public bool IsFullAccess { get; set; }
         public AttendanceSyncStatus? SyncStatus { get; private set; }
+        public string? ConfigurationWarning { get; private set; }
 
         public async Task<IActionResult> OnGetAsync([FromQuery] AttendanceRequest request)
         {
@@ -76,6 +77,14 @@ namespace crmHuman.Pages.Attendance
             RequestSearch.From = fromDate;
             RequestSearch.To = toDate;
             RequestSearch.UserId = UserData.UserId;
+            var departmentRules = await _attendanceBusiness.GetDepartmentRulesAsync();
+            var activeRules = departmentRules.Where(item => item.IsActive).ToList();
+            if (activeRules.Count == 0)
+                ConfigurationWarning = departmentRules.Count > 0
+                    ? "Các ca làm việc đã lưu đều đang tắt nên chưa thể tính công. Admin cần bật lại các ca và tính lại khoảng ngày cần xem."
+                    : "Chưa có ca làm việc nên chưa thể tính công từ lượt quẹt. Admin cần đặt ca chung hoặc ca theo bộ phận, rồi tính lại khoảng ngày cần xem.";
+            else if (!activeRules.Any(item => item.DepartmentCode == "*"))
+                ConfigurationWarning = "Đang dùng ca riêng theo bộ phận. Những bộ phận chưa được cấu hình sẽ chưa tính được công; admin có thể đặt thêm ca chung.";
             SyncStatus = _directReader.IsEnabled() ? _directReader.GetSyncStatus() : null;
 
             IsFullAccess = IsFullAccessRole();
@@ -136,6 +145,9 @@ namespace crmHuman.Pages.Attendance
                     CheckIn = FormatTime(item.CheckIn),
                     CheckOut = FormatTime(item.CheckOut),
                     item.WorkDay,
+                    item.PaidLeaveDays,
+                    item.UnpaidLeaveDays,
+                    item.PayableDays,
                     item.WorkHours,
                     item.WorkDayPlus,
                     item.WorkHoursPlus,
@@ -254,15 +266,25 @@ namespace crmHuman.Pages.Attendance
 
             try
             {
-                var updatedCount = await _attendanceBusiness.EvaluateAttendanceRangeAsync(
+                var evaluation = await _attendanceBusiness.RecalculateAttendanceRangeAsync(
                     workDate.Date,
                     workDate.Date,
                     UserData.UserId);
                 return ApiResponseHelper.SuccessResponse(new
                 {
                     date = workDate.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    updatedCount
+                    updatedCount = evaluation.UpdatedCount,
+                    evaluation.TotalRecords,
+                    evaluation.LockedCount,
+                    evaluation.MissingRuleCount,
+                    evaluation.UnmappedEmployeeCount,
+                    evaluation.Message
                 });
+            }
+            catch (InvalidOperationException ex)
+            {
+                _logger.LogWarning(ex, "Attendance recalculation could not run for {WorkDate:yyyy-MM-dd}.", workDate);
+                return ApiResponseHelper.Error(ex.Message);
             }
             catch (Exception ex)
             {
@@ -287,6 +309,11 @@ namespace crmHuman.Pages.Attendance
             request.From = fromDate;
             request.To = toDate;
             request.UserId = UserData.UserId;
+            // Export must not inherit the screen page size (normally 50).
+            // Otherwise the "all employees" option silently exports only the
+            // first page.
+            request.Page = 1;
+            request.Limit = 1000;
 
             IsFullAccess = IsFullAccessRole();
             IsManager = UserData?.RoleCode == "3";
@@ -343,7 +370,10 @@ namespace crmHuman.Pages.Attendance
                 "K\u00FD hi\u1EC7u",
                 "K\u00FD hi\u1EC7u+",
                 "T\u1ED5ng gi\u1EDD",
-                "Ghi ch\u00FA"
+                "Ghi ch\u00FA",
+                "Nghỉ hưởng lương",
+                "Nghỉ không hưởng lương",
+                "Công hưởng lương"
             };
 
             ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
@@ -415,6 +445,9 @@ namespace crmHuman.Pages.Attendance
                     worksheet.Cells[row, col++].Value = detail?.SymbolPlus;
                     worksheet.Cells[row, col++].Value = totalHours;
                     worksheet.Cells[row, col++].Value = noteText;
+                    worksheet.Cells[row, col++].Value = detail?.PaidLeaveDays ?? 0m;
+                    worksheet.Cells[row, col++].Value = detail?.UnpaidLeaveDays ?? 0m;
+                    worksheet.Cells[row, col++].Value = detail?.PayableDays ?? 0m;
 
                     row++;
                 }
@@ -491,13 +524,13 @@ namespace crmHuman.Pages.Attendance
         {
             if (string.IsNullOrWhiteSpace(monthText))
             {
-                var now = DateTime.Today;
+                var now = DateTime.UtcNow.AddHours(7).Date;
                 monthText = now.ToString("yyyy-MM", CultureInfo.InvariantCulture);
             }
 
             if (!DateTime.TryParseExact(monthText + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var fromDate))
             {
-                var now = DateTime.Today;
+                var now = DateTime.UtcNow.AddHours(7).Date;
                 fromDate = new DateTime(now.Year, now.Month, 1);
                 monthText = fromDate.ToString("yyyy-MM", CultureInfo.InvariantCulture);
             }

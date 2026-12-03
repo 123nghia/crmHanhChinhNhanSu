@@ -31,26 +31,39 @@
         <ol class="breadcrumb">
             <li class="breadcrumb-item"><a href="/">Trang chủ</a></li>
             <li class="breadcrumb-item"><a href="/Attendance">Chấm công</a></li>
-            <li class="breadcrumb-item active">Ca kíp / lịch làm việc</li>
+            <li class="breadcrumb-item active">Cấu hình chấm công</li>
         </ol>
     </nav>
 </div>
 
 <section class="section">
+    <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Các phần cấu hình chấm công">
+        <a class="btn btn-outline-primary" href="#attendanceRules">Ca và giờ làm việc</a>
+        <a class="btn btn-outline-primary" href="#attendanceHolidays">Ngày nghỉ</a>
+        <a class="btn btn-outline-primary" href="#attendanceLeaveTypes">Chế độ hưởng lương</a>
+        @if (Model.CanManageRules)
+        {
+            <a class="btn btn-outline-primary" href="#attendanceRecalculation">Tính lại công</a>
+        }
+        <a class="btn btn-outline-secondary" href="/Attendance">Xem tổng hợp công</a>
+    </nav>
     <div class="card">
-        <div class="card-body">
+        <div class="card-body" id="attendanceRules">
             <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
                 <div>
-                    <h5 class="card-title mb-1">Thiết lập giờ làm việc theo bộ phận</h5>
+                    <h5 class="card-title mb-1">Ca chung và giờ làm việc theo bộ phận</h5>
                     <div class="attendance-rule-note">
                         Admin cấu hình giờ vào làm, giờ nghỉ trưa, giờ vào lại và giờ tan làm cho từng bộ phận.
+                        Ca chung áp dụng cho các bộ phận chưa có ca riêng đang bật. Ca riêng được ưu tiên hơn ca chung.
                         Hệ thống sẽ dùng mốc này để kết luận đi trễ, về sớm, số giờ công, 1/2 công, nghỉ phép, nghỉ không phép và nghỉ lễ.
                     </div>
                 </div>
                 @if (Model.CanManageRules)
                 {
-                    <form method="post" asp-page-handler="RunEvaluation" class="d-inline">
-                        <button type="submit" class="btn btn-outline-primary">Chạy đánh giá lại tháng này</button>
+                    <form method="post" asp-page-handler="RunEvaluation" id="attendanceRecalculation" class="d-flex flex-wrap align-items-end gap-2">
+                        <label>Từ ngày<input type="date" class="form-control" asp-for="EvaluationFrom" required /></label>
+                        <label>Đến ngày<input type="date" class="form-control" asp-for="EvaluationTo" required /></label>
+                        <button type="submit" class="btn btn-outline-primary">Tính lại công</button>
                     </form>
                 }
             </div>
@@ -58,6 +71,14 @@
             <div class="alert alert-info mt-3 mb-0">
                 Hệ thống tự chốt lại dữ liệu chấm công mỗi ngày sau 21:00. Nút trên dùng để chạy lại ngay khi vừa đổi cấu hình.
             </div>
+            @if (Model.DepartmentRules.Count > 0 && !Model.DepartmentRules.Any(item => item.IsActive))
+            {
+                <div class="alert alert-warning mt-3">Các ca đã lưu đều đang tắt. Bấm Bật ca trong danh sách, sau đó chọn khoảng ngày cần tính lại.</div>
+            }
+            else if (Model.DepartmentRules.Count == 0)
+            {
+                <div class="alert alert-warning mt-3">Chưa có cấu hình giờ làm việc. Chọn Ca chung hoặc bộ phận và nhập giờ làm trong biểu mẫu bên dưới để bắt đầu tính công.</div>
+            }
 
             @if (!string.IsNullOrWhiteSpace(TempData["ErrorMessage"] as string))
             {
@@ -67,6 +88,10 @@
             @if (!string.IsNullOrWhiteSpace(TempData["SuccessMessage"] as string))
             {
                 <div class="alert alert-success mt-3">@TempData["SuccessMessage"]</div>
+            }
+            @if (!string.IsNullOrWhiteSpace(TempData["WarningMessage"] as string))
+            {
+                <div class="alert alert-warning mt-3">@TempData["WarningMessage"]</div>
             }
 
             @if (Model.CanManageRules)
@@ -79,6 +104,7 @@
                             <label class="form-label">Bộ phận</label>
                             <select class="form-select" name="RuleForm.DepartmentCode" required>
                                 <option value="">-- Chọn bộ phận --</option>
+                                <option value="*" selected="@(Model.RuleForm.DepartmentCode == "*")">Ca chung (tất cả bộ phận)</option>
                                 @foreach (var dept in Model.Departments)
                                 {
                                     if (Model.RuleForm.DepartmentCode == dept.Code)
@@ -115,7 +141,6 @@
 
                         <div class="col-md-3">
                             <div class="form-check mt-2">
-                                <input type="hidden" name="RuleForm.IsActive" value="false" />
                                 @if (Model.RuleForm.IsActive)
                                 {
                                     <input class="form-check-input" type="checkbox" id="ruleIsActive" name="RuleForm.IsActive" value="true" checked />
@@ -124,6 +149,7 @@
                                 {
                                     <input class="form-check-input" type="checkbox" id="ruleIsActive" name="RuleForm.IsActive" value="true" />
                                 }
+                                <input type="hidden" name="RuleForm.IsActive" value="false" />
                                 <label class="form-check-label" for="ruleIsActive">Đang áp dụng</label>
                             </div>
                         </div>
@@ -189,6 +215,11 @@
                                     <td class="text-center">
                                         <div class="d-inline-flex gap-2">
                                             <a class="btn btn-sm btn-outline-primary" href="/Attendance/Schedule?editId=@item.Id">Sửa</a>
+                                            <form method="post" asp-page-handler="SetRuleStatus" class="d-inline">
+                                                <input type="hidden" name="id" value="@item.Id" />
+                                                <input type="hidden" name="isActive" value="@((!item.IsActive).ToString().ToLowerInvariant())" />
+                                                <button type="submit" class="btn btn-sm @(item.IsActive ? "btn-outline-secondary" : "btn-outline-success")">@(item.IsActive ? "Tắt ca" : "Bật ca")</button>
+                                            </form>
                                             <form method="post" asp-page-handler="DeleteRule" class="d-inline" onsubmit="return confirm('Xóa cấu hình bộ phận này?');">
                                                 <input type="hidden" name="id" value="@item.Id" />
                                                 <button type="submit" class="btn btn-sm btn-outline-danger">Xóa</button>
@@ -211,10 +242,11 @@
 
             <hr class="my-4" />
 
-            <div>
-                <h5 class="card-title mb-1">Thiết lập ngày nghỉ lễ</h5>
+            <div id="attendanceHolidays">
+                <h5 class="card-title mb-1">Ngày nghỉ do admin chỉ định</h5>
                 <div class="attendance-rule-note">
-                    Admin khai báo trước các ngày nghỉ lễ. Hệ thống sẽ hiển thị riêng trên bảng chấm công và không quy vào nghỉ không phép.
+                    Chọn nghỉ hưởng lương hoặc không hưởng lương. Chỉ tính vào ngày có lịch làm việc; tổng công hưởng lương bằng công đi làm cộng nghỉ hưởng lương, tối đa 1 công/ngày.
+                    Ngày nghỉ admin ưu tiên hơn đơn nghỉ. Nếu các khoảng nghỉ trùng nhau, ưu tiên ngày bắt đầu gần nhất, sau đó bản ghi được tạo sau.
                 </div>
             </div>
 
@@ -225,7 +257,7 @@
                         <input type="hidden" name="HolidayForm.Id" value="@Model.HolidayForm.Id" />
 
                         <div class="col-md-5">
-                            <label class="form-label">Tên ngày lễ</label>
+                            <label class="form-label">Tên ngày nghỉ</label>
                             <input type="text" class="form-control" name="HolidayForm.HolidayName" value="@Model.HolidayForm.HolidayName" maxlength="200" required />
                         </div>
 
@@ -241,7 +273,6 @@
 
                         <div class="col-md-1">
                             <div class="form-check mt-4 pt-2">
-                                <input type="hidden" name="HolidayForm.IsActive" value="false" />
                                 @if (Model.HolidayForm.IsActive)
                                 {
                                     <input class="form-check-input" type="checkbox" id="holidayIsActive" name="HolidayForm.IsActive" value="true" checked />
@@ -250,13 +281,21 @@
                                 {
                                     <input class="form-check-input" type="checkbox" id="holidayIsActive" name="HolidayForm.IsActive" value="true" />
                                 }
+                                <input type="hidden" name="HolidayForm.IsActive" value="false" />
                                 <label class="form-check-label" for="holidayIsActive">Bật</label>
                             </div>
                         </div>
 
+                        <div class="col-md-4">
+                            <label class="form-label">Chế độ hưởng lương</label>
+                            <select class="form-select" asp-for="HolidayForm.IsPaid">
+                                <option value="true">Nghỉ hưởng lương</option>
+                                <option value="false">Nghỉ không hưởng lương</option>
+                            </select>
+                        </div>
                         <div class="col-12 d-flex gap-2">
                             <button type="submit" class="btn btn-primary">
-                                @(Model.HolidayForm.Id > 0 ? "Cập nhật ngày lễ" : "Lưu ngày lễ")
+                                @(Model.HolidayForm.Id > 0 ? "Cập nhật ngày nghỉ" : "Lưu ngày nghỉ")
                             </button>
                             <a href="/Attendance/Schedule" class="btn btn-outline-secondary">Làm mới</a>
                         </div>
@@ -269,7 +308,8 @@
                     <thead>
                         <tr>
                             <th>#</th>
-                            <th>Tên ngày lễ</th>
+                            <th>Tên ngày nghỉ</th>
+                            <th>Chế độ hưởng lương</th>
                             <th>Từ ngày</th>
                             <th>Đến ngày</th>
                             <th>Trạng thái</th>
@@ -289,6 +329,7 @@
                             <tr>
                                 <td>@holidayIndex</td>
                                 <td class="attendance-rule-time">@item.HolidayName</td>
+                                <td>@(item.IsPaid ? "Hưởng lương" : "Không hưởng lương")</td>
                                 <td>@item.FromDate.ToString("dd/MM/yyyy")</td>
                                 <td>@item.ToDate.ToString("dd/MM/yyyy")</td>
                                 <td>
@@ -306,7 +347,7 @@
                                     <td class="text-center">
                                         <div class="d-inline-flex gap-2">
                                             <a class="btn btn-sm btn-outline-primary" href="/Attendance/Schedule?editHolidayId=@item.Id">Sửa</a>
-                                            <form method="post" asp-page-handler="DeleteHoliday" class="d-inline" onsubmit="return confirm('Xóa ngày nghỉ lễ này?');">
+                                            <form method="post" asp-page-handler="DeleteHoliday" class="d-inline" onsubmit="return confirm('Xóa ngày nghỉ này?');">
                                                 <input type="hidden" name="id" value="@item.Id" />
                                                 <button type="submit" class="btn btn-sm btn-outline-danger">Xóa</button>
                                             </form>
@@ -319,7 +360,7 @@
                         @if (holidayIndex == 0)
                         {
                             <tr>
-                                <td colspan="@(Model.CanManageRules ? 6 : 5)" class="text-center text-muted">Chưa có ngày nghỉ lễ nào được khai báo.</td>
+                                <td colspan="@(Model.CanManageRules ? 7 : 6)" class="text-center text-muted">Chưa có ngày nghỉ nào được khai báo.</td>
                             </tr>
                         }
                     </tbody>
@@ -327,4 +368,22 @@
             </div>
         </div>
     </div>
+    <div class="card mt-3"><div class="card-body" id="attendanceLeaveTypes">
+        <h5 class="card-title">Chế độ hưởng lương theo loại đơn nghỉ</h5>
+        <p class="text-muted">Áp dụng cho đơn đã duyệt. Phép năm mặc định hưởng lương; các loại khác do admin chọn. Ngày nghỉ hàng tuần không cộng thêm công nghỉ. Với đơn có số ngày lẻ, phần nửa ngày được tính vào ngày làm việc cuối của số ngày xin nghỉ.</p>
+        @foreach (var rule in Model.LeaveTypeRules)
+        {
+            <form method="post" asp-page-handler="SaveLeaveTypeRule" class="row g-2 align-items-center mb-2">
+                <input type="hidden" name="leaveTypeCode" value="@rule.LeaveTypeCode" />
+                <div class="col-md-5">@rule.LeaveTypeName (@rule.LeaveTypeCode)</div>
+                <div class="col-md-4">
+                    <select class="form-select" name="isPaid" disabled="@(!Model.CanManageRules)">
+                        <option value="true" selected="@rule.IsPaid">Hưởng lương</option>
+                        <option value="false" selected="@(!rule.IsPaid)">Không hưởng lương</option>
+                    </select>
+                </div>
+                @if (Model.CanManageRules) { <div class="col-md-3"><button class="btn btn-outline-primary" type="submit">Lưu</button></div> }
+            </form>
+        }
+    </div></div>
 </section>

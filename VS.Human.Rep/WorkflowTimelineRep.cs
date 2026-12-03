@@ -89,133 +89,25 @@ ORDER BY OccurredAt ASC, Id ASC;";
             }
 
             using var con = GetConnection();
-            var normalizedRole = (roleCode ?? string.Empty).Trim();
+            var normalizedRole = NormalizeRoleCode(roleCode);
             var canViewAll = normalizedRole is "1" or "8" or "9";
-            var canApproveLeave = normalizedRole is "1" or "3" or "8" or "9";
 
-            summary.MyTasks = (await con.QueryAsync<WorkflowTaskItem>(@"
-WITH LeaveOwners AS
-(
-    SELECT
-        l.Id,
-        l.EmployeeId,
-        l.Status,
-        l.CreateAt,
-        l.UpdateAt,
-        COALESCE(
-            CASE
-                WHEN l.Status = 0 AND ISNULL(e.ManagerId, 0) > 0 AND e.ManagerId <> l.EmployeeId
-                    THEN e.ManagerId
-            END,
-            CASE WHEN l.Status = 1 THEN @HcnsVirtualOwner END,
-            CASE WHEN l.Status = 2 THEN @BgdVirtualOwner END
-        ) AS OwnerId,
-        CASE
-            WHEN l.Status = 0 THEN COALESCE(NULLIF(managerEmp.FullName, ''), NULLIF(managerEmp.UserName, ''), N'Quan ly truc tiep')
-            WHEN l.Status = 1 THEN N'Phong HCNS'
-            WHEN l.Status = 2 THEN N'Ban Giam doc'
-            ELSE NULL
-        END AS OwnerName,
-        CASE WHEN l.Status = 0 THEN 24 WHEN l.Status = 1 THEN 12 WHEN l.Status = 2 THEN 24 ELSE NULL END AS SlaHours
-    FROM dbo.LeaveRequests l
-    INNER JOIN dbo.Employees e ON e.Id = l.EmployeeId
-    LEFT JOIN dbo.Employees managerEmp ON managerEmp.Id =
-        CASE
-            WHEN ISNULL(e.ManagerId, 0) > 0 AND e.ManagerId <> l.EmployeeId
-                THEN e.ManagerId
-        END
-    WHERE ISNULL(l.Deleted, 0) = 0
-      AND l.Status IN (0, 1, 2)
-)
-SELECT TOP 20
-    'LEAVE' AS EntityType,
-    l.Id AS EntityId,
-    CONCAT('LEAVE-', l.Id) AS RequestCode,
-    CONCAT(N'Nghi phep: ', COALESCE(NULLIF(e.FullName, ''), e.UserName, CONCAT(N'NV ', e.Id))) AS Title,
-    COALESCE(NULLIF(e.FullName, ''), e.UserName, CONCAT(N'NV ', e.Id)) AS EmployeeName,
-    l.Status,
-    CASE l.Status
-        WHEN 0 THEN N'Cho quan ly duyet'
-        WHEN 1 THEN N'Cho HCNS duyet'
-        WHEN 2 THEN N'Cho BGD duyet'
-        ELSE N'Dang cho xu ly'
-    END AS StatusText,
-    CASE l.Status
-        WHEN 0 THEN N'Manager'
-        WHEN 1 THEN N'HCNS'
-        WHEN 2 THEN N'BGD'
-        ELSE N'Unknown'
-    END AS CurrentStep,
-    owners.OwnerId AS CurrentOwnerId,
-    owners.OwnerName AS CurrentOwnerName,
-    l.CreateAt AS CreatedAt,
-    COALESCE(lastHistory.ActionTime, l.UpdateAt, l.CreateAt) AS StepStartedAt,
-    DATEADD(hour, owners.SlaHours, COALESCE(lastHistory.ActionTime, l.UpdateAt, l.CreateAt)) AS DueAt,
-    DATEDIFF(hour, COALESCE(lastHistory.ActionTime, l.UpdateAt, l.CreateAt), GETDATE()) AS WaitingHours,
-    CASE
-        WHEN DATEADD(hour, owners.SlaHours, COALESCE(lastHistory.ActionTime, l.UpdateAt, l.CreateAt)) < GETDATE() THEN CAST(1 AS bit)
-        ELSE CAST(0 AS bit)
-    END AS IsOverdue,
-    CONCAT('/Leave/LeaveApproval?id=', l.Id) AS Url
-FROM dbo.LeaveRequests l
-INNER JOIN dbo.Employees e ON e.Id = l.EmployeeId
-INNER JOIN LeaveOwners owners ON owners.Id = l.Id
-OUTER APPLY
-(
-    SELECT TOP 1 h.ActionTime
-    FROM dbo.LeaveHistories h
-    WHERE h.LeaveId = l.Id
-    ORDER BY h.ActionTime DESC, h.Id DESC
-) lastHistory
-WHERE ISNULL(l.Deleted, 0) = 0
-  AND l.Status IN (0, 1, 2)
-  AND l.EmployeeId <> @UserId
-  AND (
-        (@RoleCode = '1')
-        OR (@RoleCode = '3' AND owners.OwnerId = @UserId)
-        OR (@RoleCode = '9' AND l.Status = 1)
-        OR (@RoleCode = '8' AND l.Status = 2)
-      )
-ORDER BY IsOverdue DESC, DueAt ASC, l.Id DESC;",
-                new
+            // Count the complete actionable queue before limiting the dashboard preview.
+            // Health, totals and preview share the same permission and SLA calculation.
+            var pendingTasks = await GetPendingTasksAsync(con, userId, normalizedRole);
+            summary.MyTaskCount = pendingTasks.Count;
+            summary.MyOverdueTaskCount = pendingTasks.Count(x => x.IsOverdue);
+            summary.MyTasks = pendingTasks.Take(20).ToList();
+            summary.WorkflowHealth = pendingTasks
+                .GroupBy(x => x.Status)
+                .OrderBy(x => x.Key)
+                .Select(group => new WorkflowHealthItem
                 {
-                    UserId = userId,
-                    RoleCode = normalizedRole,
-                    HcnsVirtualOwner = -9,
-                    BgdVirtualOwner = -8
-                })).ToList();
-
-            if (canApproveLeave)
-            {
-                summary.WorkflowHealth = (await con.QueryAsync<WorkflowHealthItem>(@"
-WITH Pending AS
-(
-    SELECT
-        CASE Status WHEN 0 THEN 'MANAGER' WHEN 1 THEN 'HCNS' WHEN 2 THEN 'BGD' END AS StepCode,
-        CASE Status WHEN 0 THEN N'Manager' WHEN 1 THEN N'HCNS' WHEN 2 THEN N'BGD' END AS StepName,
-        CASE Status WHEN 0 THEN 24 WHEN 1 THEN 12 WHEN 2 THEN 24 ELSE 24 END AS SlaHours,
-        COALESCE(lastHistory.ActionTime, l.UpdateAt, l.CreateAt) AS StepStartedAt
-    FROM dbo.LeaveRequests l
-    OUTER APPLY
-    (
-        SELECT TOP 1 h.ActionTime
-        FROM dbo.LeaveHistories h
-        WHERE h.LeaveId = l.Id
-        ORDER BY h.ActionTime DESC, h.Id DESC
-    ) lastHistory
-    WHERE ISNULL(l.Deleted, 0) = 0
-      AND l.Status IN (0, 1, 2)
-)
-SELECT
-    StepCode,
-    StepName,
-    COUNT(1) AS PendingCount,
-    SUM(CASE WHEN DATEADD(hour, SlaHours, StepStartedAt) < GETDATE() THEN 1 ELSE 0 END) AS OverdueCount
-FROM Pending
-GROUP BY StepCode, StepName
-ORDER BY CASE StepCode WHEN 'MANAGER' THEN 1 WHEN 'HCNS' THEN 2 WHEN 'BGD' THEN 3 ELSE 9 END;")).ToList();
-            }
-
+                    StepCode = group.Key switch { 0 => "MANAGER", 1 => "HCNS", _ => "BGD" },
+                    StepName = group.First().CurrentStep ?? string.Empty,
+                    PendingCount = group.Count(),
+                    OverdueCount = group.Count(x => x.IsOverdue)
+                }).ToList();
             summary.SystemIssues = (await con.QueryAsync<WorkflowSystemIssue>(@"
 SELECT
     'ATTENDANCE_SYNC_FAILED' AS IssueType,
@@ -278,6 +170,97 @@ ORDER BY OccurredAt DESC, Id DESC;", new
 
             return summary;
         }
+
+        internal static string NormalizeRoleCode(string? roleCode) => (roleCode ?? string.Empty).Trim().ToUpperInvariant() switch
+        {
+            "TL" => "3",
+            "HCNS" => "9",
+            "BGD" => "8",
+            var value => value
+        };
+
+        internal static async Task<List<WorkflowTaskItem>> GetPendingTasksAsync(IDbConnection connection, int userId, string? roleCode)
+        {
+            return (await connection.QueryAsync<WorkflowTaskItem>(PendingTasksSql, new
+            {
+                UserId = userId,
+                RoleCode = NormalizeRoleCode(roleCode)
+            })).ToList();
+        }
+
+        // No TOP here: totals must include every actionable request, even when only
+        // twenty are returned in MyTasks. Group ownership matches LeaveBusiness.
+        private const string PendingTasksSql = @"
+SELECT
+    'LEAVE' AS EntityType,
+    l.Id AS EntityId,
+    CONCAT('LEAVE-', l.Id) AS RequestCode,
+    CONCAT(N'Nghỉ phép: ', COALESCE(NULLIF(e.FullName, ''), e.UserName, CONCAT(N'NV ', e.Id))) AS Title,
+    COALESCE(NULLIF(e.FullName, ''), e.UserName, CONCAT(N'NV ', e.Id)) AS EmployeeName,
+    l.Status,
+    CASE l.Status WHEN 0 THEN N'Chờ quản lý duyệt' WHEN 1 THEN N'Chờ HCNS duyệt' ELSE N'Chờ BGĐ duyệt' END AS StatusText,
+    CASE l.Status WHEN 0 THEN N'Quản lý' WHEN 1 THEN N'HCNS' ELSE N'BGĐ' END AS CurrentStep,
+    CASE WHEN l.Status = 0 THEN COALESCE(groupManager.Id, directManager.Id) END AS CurrentOwnerId,
+    CASE l.Status
+        WHEN 0 THEN COALESCE(NULLIF(groupManager.FullName, ''), NULLIF(groupManager.UserName, ''),
+                            NULLIF(directManager.FullName, ''), NULLIF(directManager.UserName, ''), N'Chưa có quản lý')
+        WHEN 1 THEN N'Phòng HCNS' ELSE N'Ban Giám đốc'
+    END AS CurrentOwnerName,
+    l.CreateAt AS CreatedAt,
+    timing.StepStartedAt,
+    DATEADD(hour, timing.SlaHours, timing.StepStartedAt) AS DueAt,
+    CASE WHEN timing.StepStartedAt > GETDATE() THEN 0
+         ELSE CONVERT(int, DATEDIFF_BIG(second, timing.StepStartedAt, GETDATE()) / 3600) END AS WaitingHours,
+    CAST(CASE WHEN DATEADD(hour, timing.SlaHours, timing.StepStartedAt) < GETDATE() THEN 1 ELSE 0 END AS bit) AS IsOverdue,
+    CONCAT('/Leave/LeaveApproval?id=', l.Id) AS Url
+FROM dbo.LeaveRequests l
+INNER JOIN dbo.Employees e ON e.Id = l.EmployeeId
+OUTER APPLY
+(
+    SELECT TOP 1 gm.GroupId
+    FROM dbo.GroupMember gm
+    WHERE gm.MemberId = e.Id AND ISNULL(gm.Deleted, 0) = 0
+    ORDER BY gm.Id DESC
+) membership
+LEFT JOIN dbo.[Group] g ON g.Id = membership.GroupId
+LEFT JOIN dbo.Employees groupManager ON groupManager.Id = TRY_CONVERT(int, g.ManagerId)
+    AND groupManager.Id > 0 AND groupManager.Id <> e.Id
+LEFT JOIN dbo.Employees directManager ON directManager.Id = e.ManagerId
+    AND directManager.Id > 0 AND directManager.Id <> e.Id
+OUTER APPLY
+(
+    SELECT TOP 1 h.ActionTime, h.Id
+    FROM dbo.LeaveHistories h
+    WHERE h.LeaveId = l.Id AND h.StatusAfter <> l.Status
+    ORDER BY h.ActionTime DESC, h.Id DESC
+) previousStep
+OUTER APPLY
+(
+    -- Only creation/approval enters a pending step. An Update must not become
+    -- the SLA start even if the older transition history is missing.
+    SELECT MIN(h.ActionTime) AS ActionTime
+    FROM dbo.LeaveHistories h
+    WHERE h.LeaveId = l.Id AND h.StatusAfter = l.Status
+      AND h.Action IN ('Create', 'Agree')
+      AND (previousStep.Id IS NULL OR h.ActionTime > previousStep.ActionTime
+           OR (h.ActionTime = previousStep.ActionTime AND h.Id > previousStep.Id))
+) enteredStep
+CROSS APPLY
+(
+    SELECT COALESCE(enteredStep.ActionTime,
+                    CASE l.Status WHEN 1 THEN l.LeadApproveAt WHEN 2 THEN l.HCNSApproveAt END,
+                    l.CreateAt) AS StepStartedAt,
+           CASE l.Status WHEN 1 THEN 12 ELSE 24 END AS SlaHours
+) timing
+WHERE ISNULL(l.Deleted, 0) = 0
+  AND l.Status IN (0, 1, 2)
+  AND (
+        (@RoleCode = '1' AND l.EmployeeId <> @UserId)
+        OR (@RoleCode = '3' AND l.Status = 0 AND COALESCE(groupManager.Id, directManager.Id) = @UserId)
+        OR (@RoleCode = '9' AND l.Status = 1)
+        OR (@RoleCode = '8' AND l.Status = 2 AND l.EmployeeId <> @UserId)
+      )
+ORDER BY IsOverdue DESC, DueAt ASC, l.Id DESC;";
 
         private static async Task<bool> TableExistsAsync(IDbConnection connection, string tableName)
         {

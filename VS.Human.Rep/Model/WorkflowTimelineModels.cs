@@ -54,6 +54,8 @@ namespace VS.Human.Rep.Model
 
     public class WorkflowActionCenterSummary
     {
+        public int MyTaskCount { get; set; }
+        public int MyOverdueTaskCount { get; set; }
         public List<WorkflowTaskItem> MyTasks { get; set; } = new List<WorkflowTaskItem>();
         public List<WorkflowHealthItem> WorkflowHealth { get; set; } = new List<WorkflowHealthItem>();
         public List<WorkflowSystemIssue> SystemIssues { get; set; } = new List<WorkflowSystemIssue>();
@@ -76,6 +78,9 @@ namespace VS.Human.Rep.Model
         public DateTime StepStartedAt { get; set; }
         public DateTime? DueAt { get; set; }
         public int WaitingHours { get; set; }
+        public string WaitingTimeText => WaitingHours >= 24
+            ? $"{WaitingHours / 24} ngày {WaitingHours % 24} giờ"
+            : $"{Math.Max(0, WaitingHours)} giờ";
         public bool IsOverdue { get; set; }
         public string? Url { get; set; }
     }

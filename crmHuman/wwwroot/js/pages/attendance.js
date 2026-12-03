@@ -25,6 +25,9 @@ function updateSummaryFromRow(row) {
     if (!row) return;
 
     setText('summaryWorkDays', row.getAttribute('data-work-days'));
+    setText('summaryPayableDays', row.getAttribute('data-payable-days'));
+    setText('summaryPaidLeaveDays', row.getAttribute('data-paid-leave-days'));
+    setText('summaryUnpaidLeaveDays', row.getAttribute('data-unpaid-leave-days'));
     setText('summaryOffCount', row.getAttribute('data-off-count'));
     setText('summaryLateCount', row.getAttribute('data-late-count'));
     setText('summaryEarlyCount', row.getAttribute('data-early-count'));
@@ -351,6 +354,9 @@ function normalizeAttendanceItem(item) {
         checkIn: item.checkIn || item.CheckIn || '',
         checkOut: item.checkOut || item.CheckOut || '',
         workDay: item.workDay || item.WorkDay || 0,
+        paidLeaveDays: item.paidLeaveDays || item.PaidLeaveDays || 0,
+        unpaidLeaveDays: item.unpaidLeaveDays || item.UnpaidLeaveDays || 0,
+        payableDays: item.payableDays || item.PayableDays || 0,
         workHours: item.workHours || item.WorkHours || 0,
         lateMinutes: item.lateMinutes || item.LateMinutes || 0,
         earlyMinutes: item.earlyMinutes || item.EarlyMinutes || 0,
@@ -654,6 +660,9 @@ function renderAttendanceTable(data) {
             + '<td><div class="table-metric-group">'
             + '<div class="table-metric-card"><strong>' + workDay + '</strong><span>Công</span></div>'
             + '<div class="table-metric-card"><strong>' + workHours + '</strong><span>Giờ công</span></div>'
+            + '<div class="table-metric-card"><strong>' + normalized.paidLeaveDays + '</strong><span>Nghỉ hưởng lương</span></div>'
+            + '<div class="table-metric-card"><strong>' + normalized.unpaidLeaveDays + '</strong><span>Nghỉ không lương</span></div>'
+            + '<div class="table-metric-card"><strong>' + normalized.payableDays + '</strong><span>Công hưởng lương</span></div>'
             + '</div></td>'
             + '<td><div class="table-stack"><div class="table-stack-meta">' + statusChips.join('') + '</div></div></td>'
             + '<td>' + renderAttendanceNoteItems(noteItems) + '</td>'
@@ -741,6 +750,7 @@ function renderAttendanceCalendar(data, month) {
             }
 
             cellHtml += '<div class="attendance-day-meta">Công: ' + workDay + '</div>';
+            cellHtml += '<div class="attendance-day-meta">Hưởng lương: ' + (record.payableDays || 0) + ' | Nghỉ hưởng lương: ' + (record.paidLeaveDays || 0) + ' | Nghỉ không lương: ' + (record.unpaidLeaveDays || 0) + '</div>';
 
             if (lateMinutes > 0) {
                 cellHtml += '<div class="attendance-badge bg-warning text-dark mt-1">Trễ ' + lateMinutes + 'p</div>';
